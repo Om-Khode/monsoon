@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Monsoon</title>
+    <meta name="description" content="You are this year's rain. Three villages are waiting for it." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Monsoon" />
+    <meta property="og:description" content="You are this year's rain. Too little and families leave. Too much and their homes wash away." />
+    <meta property="og:url" content="https://om-khode.github.io/monsoon/" />
+    <meta property="og:image" content="https://om-khode.github.io/monsoon/preview.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#b9835a" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3c5 7 9 11 9 17a9 9 0 0 1-18 0c0-6 4-10 9-17z' fill='%232f6f73'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-screen="loading">
+    <canvas id="view" aria-label="The valley, seen from behind the storm"></canvas>
+
+    <div id="loading" class="screen"><p>Gathering clouds</p></div>
+
+    <main id="title" class="screen">
+      <h1><span lang="hi">मानसून</span><span class="latin">Monsoon</span></h1>
+      <div class="foot">
+      <p class="pitch">You are this year’s rain. Three villages are waiting. Bring too little and families leave. Bring too much and their homes wash away.</p>
+      <div class="row">
+        <button id="start" class="go">Begin the year</button>
+        <button class="plain look"></button>
+      </div>
+      <dl class="keys">
+        <div><dt>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>to move</dd></div>
+        <div><dt><kbd>Space</kbd></dt><dd>to rain</dd></div>
+        <div><dt><kbd>E</kbd></dt><dd>for lightning</dd></div>
+      </dl>
+      <p class="touch">Drag on the left to move. Hold on the right to rain.</p>
+      </div>
+    </main>
+
+    <div id="hud">
+      <div id="moon"><canvas width="88" height="88" aria-hidden="true"></canvas><span id="monthName"></span></div>
+      <p id="news" role="status"></p>
+      <div id="signs" aria-hidden="true"></div>
+      <div class="gauge" aria-hidden="true"><div class="tube"><i id="water"></i></div></div>
+      <button id="bolt" aria-label="Strike with lightning"><svg viewBox="0 0 24 40" aria-hidden="true"><path d="M14 1 3 22h7L7 39 21 15h-8z" /></svg><i></i></button>
+      <p id="hint"></p>
+    </div>
+    <div class="tools">
+      <button class="look"></button>
+      <button id="mute" aria-pressed="false">Sound on</button>
+      <button id="pause">Pause</button>
+    </div>
+    <div id="frame" aria-hidden="true"></div>
+    <div id="chapter" aria-hidden="true"><strong></strong><span></span></div>
+
+    <section id="paused" class="screen" aria-label="Paused">
+      <h2>Paused</h2>
+      <dl class="help">
+        <dt>A village is flooding</dt>
+        <dd>Hover over it without raining and your cloud drinks the water. If your cloud is full, rain it out on dry land first.</dd>
+        <dt>The river is blocked</dt>
+        <dd>Fly to the sign and strike with lightning when the bolt is yellow. Go early, before much water gathers behind the rocks.</dd>
+        <dt>Lightning anywhere else</dt>
+        <dd>It sets dry forest alight and burns homes. Rain puts fires out.</dd>
+        <dt>Hot wind</dt>
+        <dd>It shrinks your cloud and dries the land. Fly into the dust with a heavy cloud and strike: the wind turns to rain. With a thin cloud you only start fires. Forest breaks the wind too.</dd>
+      </dl>
+      <button id="resume" class="go">Keep going</button>
+      <div class="row">
+        <button id="finish" class="plain">Start this year again</button>
+        <button class="plain look"></button>
+      </div>
+    </section>
+
+    <section id="end" class="screen" aria-label="How the year went">
+      <div class="account">
+        <h2 id="endTitle"></h2>
+        <ul id="endList"></ul>
+        <div class="row">
+          <button id="again" class="go">Begin the next year</button>
+          <button id="save" class="plain">Save picture</button>
+        </div>
+      </div>
+      <div class="compare" id="compare">
+        <canvas id="after" width="1200" height="675"></canvas>
+        <canvas id="before" width="1200" height="675"></canvas>
+        <input id="slide" type="range" min="0" max="100" value="50" aria-label="Slide between before and after" />
+        <span class="tag left">Before</span><span class="tag right">After</span>
+      </div>
+    </section>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

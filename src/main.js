@@ -1,0 +1,396 @@
+import * as THREE from 'three';
+import { buildHeightfield, buildRiver, Sim, Storm, SN, VILLAGES, clamp } from './world.js';
+import { Season, MONTHS, HOMES } from './season.js';
+import * as robots from './robot.js';
+import { shared, sun } from './shared.js';
+import { noiseTexture, landTexture } from './textures.js';
+import { makeGround, makeSea, makeRiver, makeSky, makeTanks } from './land.js';
+import { makePlants, makeGrass, makeVillages, makeRain, makeShower, makeDust, makeBirds } from './life.js';
+import { makeDustFront, makeSlides, makeFlames, makeBolt, makeHillRain } from './trouble.js';
+import { View } from './view.js';
+import { Sound } from './sound.js';
+import { Hud } from './hud.js';
+
+const $ = (id) => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+const calmLight = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const screen = (name) => (document.body.dataset.screen = name);
+await new Promise((r) => setTimeout(r, 30)); // let the loading text paint
+
+const field = buildHeightfield();
+let year = Number(query.get('year')) || 1;
+let sim, storm, season, robot;
+
+const stateTexture = new THREE.DataTexture(new Uint8Array(SN * SN * 4), SN, SN);
+stateTexture.minFilter = stateTexture.magFilter = THREE.LinearFilter;
+shared.uState.value = stateTexture;
+shared.uNoise.value = noiseTexture();
+shared.uLand.value = landTexture(field, sun);
+VILLAGES.forEach((v, i) => (shared.uVill.value[i].z = v.ground));
+
+const view = new View($('view'));
+const river = makeRiver(buildRiver(field));
+const grass = makeGrass();
+const dust = makeDust();
+const villages = makeVillages(field);
+const front = makeDustFront();
+const slides = makeSlides(field);
+const flames = makeFlames(field);
+const bolt = makeBolt(field);
+const hills = makeHillRain();
+const shower = makeShower();
+view.scene.add(makeSky(), makeGround(field), makeSea(), river, makeTanks(), makePlants(field), grass, villages, makeRain(), dust, makeBirds(), front, slides, flames, bolt, hills, shower);
+const cloudUniforms = view.world.cloud.material.uniforms;
+const sound = new Sound();
+const hud = new Hud();
+
+// ---------- the two looks ----------
+let painted = query.has('painted') || (!query.has('real') && localStorage.getItem('monsoon-look') === 'painted');
+function setLook(on) {
+  painted = on;
+  view.setPainted(on);
+  document.body.dataset.look = on ? 'painted' : 'real';
+  for (const b of document.querySelectorAll('.look')) b.textContent = on ? 'Real look' : 'Painted look';
+}
+function toggleLook() {
+  setLook(!painted);
+  localStorage.setItem('monsoon-look', painted ? 'painted' : 'real');
+  if (mode === 'paused') view.render();
+  if (mode === 'end') endPictures();
+}
+
+// ---------- input ----------
+const keys = new Set();
+const touch = { move: null, rain: null, x: 0, y: 0 };
+let wantStrike = false;
+const MOVE = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'rain' };
+addEventListener('keydown', (e) => {
+  if (e.repeat && !MOVE[e.code]) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') return togglePause();
+  if (e.code === 'KeyM') return toggleSound();
+  if (e.code === 'KeyV') return toggleLook();
+  if (mode !== 'play') return;
+  if (e.code === 'KeyE') wantStrike = true;
+  if (!MOVE[e.code]) return;
+  e.preventDefault();
+  keys.add(MOVE[e.code]);
+});
+addEventListener('keyup', (e) => keys.delete(MOVE[e.code]));
+addEventListener('blur', () => keys.clear());
+const canvas = $('view');
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') {
+    if (e.button === 2) wantStrike = true;
+    else touch.rain = e.pointerId;
+    return;
+  }
+  if (e.clientX < innerWidth / 2 && touch.move === null) Object.assign(touch, { move: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+  else touch.rain = e.pointerId;
+});
+addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touch.move) return;
+  touch.x = clamp((e.clientX - touch.ox) / 55, -1, 1);
+  touch.y = clamp((touch.oy - e.clientY) / 55, -1, 1);
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, (e) => {
+    if (e.pointerId === touch.move) Object.assign(touch, { move: null, x: 0, y: 0 });
+    if (e.pointerId === touch.rain) touch.rain = null;
+  });
+}
+$('bolt').onclick = () => {
+  wantStrike = true;
+  $('bolt').blur();
+};
+function readInput() {
+  const strike = wantStrike;
+  wantStrike = false;
+  return {
+    turn: clamp((keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touch.x, -1, 1),
+    thrust: clamp((keys.has('up') ? 1 : 0) - (keys.has('down') ? 0.6 : 0) + touch.y, -0.6, 1),
+    rain: keys.has('rain') || touch.rain !== null,
+    strike,
+  };
+}
+
+// ---------- camera ----------
+const camera = view.camera;
+const eye = new THREE.Vector3();
+const aim = new THREE.Vector3();
+let camYaw = 0;
+let blend = 0; // 0 title view, 1 behind the storm
+let shake = 0;
+function moveCamera(dt, time) {
+  camYaw += Math.atan2(Math.sin(storm.yaw - camYaw), Math.cos(storm.yaw - camYaw)) * Math.min(1, dt * 2.6);
+  const fx = Math.sin(camYaw);
+  const fz = -Math.cos(camYaw);
+  const r = storm.radius;
+  const back = 82 + r * 1.5;
+  eye.set(storm.x - fx * back, storm.y + 30 + r * 0.55, storm.z - fz * back);
+  aim.set(storm.x + fx * 34, storm.y - 31, storm.z + fz * 34);
+  if (blend < 1) {
+    const a = 0.42 + Math.sin(time * 0.05) * 0.1;
+    const te = new THREE.Vector3(storm.x + Math.sin(a) * 175, 26, storm.z + Math.cos(a) * 150);
+    const ta = new THREE.Vector3(storm.x - 62, 46, storm.z - 46);
+    const k = blend * blend * (3 - 2 * blend);
+    eye.lerpVectors(te, eye, k);
+    aim.lerpVectors(ta, aim, k);
+  }
+  eye.y = Math.max(eye.y, field.at(eye.x, eye.z) + 14, 8);
+  shake *= Math.exp(-dt * 3);
+  if (!calmLight && shake > 0.01) eye.add(new THREE.Vector3(Math.sin(time * 47), Math.sin(time * 61), Math.sin(time * 53)).multiplyScalar(shake));
+  camera.position.copy(eye);
+  camera.lookAt(aim);
+}
+
+// ---------- pictures for the end ----------
+function photograph(target) {
+  const p = camera.position.clone();
+  const q = camera.quaternion.clone();
+  camera.position.set(34, 104, 262);
+  camera.lookAt(-4, 6, 20);
+  const keep = ['uRain', 'uFlash', 'uStormR', 'uGloom', 'uDrink'].map((k) => [k, shared[k].value]);
+  for (const [k] of keep) shared[k].value = 0;
+  shared.uStormR.value = 0.001; // no cloud shadow
+  cloudUniforms.uShow.value = 0;
+  grass.material.uniforms.uCentre.value.set(6, 120);
+  view.render();
+  const { width: w, height: h } = target;
+  const c = view.renderer.domElement;
+  const s = Math.max(w / c.width, h / c.height);
+  target.getContext('2d').drawImage(c, (w - c.width * s) / 2, (h - c.height * s) / 2, c.width * s, c.height * s);
+  cloudUniforms.uShow.value = 1;
+  for (const [k, v] of keep) shared[k].value = v;
+  camera.position.copy(p);
+  camera.quaternion.copy(q);
+}
+
+// ---------- game flow ----------
+let mode = 'title';
+let tone = 0; // the light goes from dusty to clear over the season
+let flash = 0;
+let gloom = 0;
+
+function newYear() {
+  sim = new Sim(field);
+  storm = new Storm(field, sim);
+  season = new Season(sim, storm, year);
+  robot = new (robots[query.get('bot')] || robots.Careful)(season);
+  stateTexture.image.data = sim.pixels;
+  tone = flash = gloom = 0;
+  shared.uGreen.value = shared.uGloom.value = shared.uFlash.value = 0;
+  villages.userData.reset();
+  front.userData.reset();
+  slides.userData.reset();
+  // Nothing of last year may show in this year's first picture.
+  flames.userData.update(sim);
+  shower.visible = hills.visible = bolt.visible = false;
+  villages.userData.update(0, season.villages);
+  hud.reset(season, year);
+  pushState();
+}
+function pushState() {
+  sim.paint();
+  stateTexture.needsUpdate = true;
+  river.userData.update(sim.river);
+  season.villages.forEach((v, i) => (shared.uVill.value[i].w = v.tank));
+}
+// The dry valley is photographed in both looks, because the look can be changed at any time.
+const dry = [false, true].map(() => Object.assign(document.createElement('canvas'), { width: 1200, height: 675 }));
+function play() {
+  sound.start();
+  const chosen = painted;
+  dry.forEach((c, i) => {
+    view.setPainted(i === 1);
+    photograph(c);
+  });
+  view.setPainted(chosen);
+  mode = 'play';
+  screen('play');
+  $('start').blur();
+  hud.chapter(0);
+}
+function togglePause() {
+  if (mode === 'play') {
+    mode = 'paused';
+    keys.clear();
+    sound.pause(true);
+    screen('paused');
+    $('resume').focus({ preventScroll: true });
+  } else if (mode === 'paused') {
+    mode = 'play';
+    sound.pause(false);
+    screen('play');
+    document.activeElement?.blur();
+  }
+}
+function toggleSound() {
+  sound.setOn(!sound.on);
+  $('mute').textContent = sound.on ? 'Sound on' : 'Sound off';
+  $('mute').setAttribute('aria-pressed', String(!sound.on));
+}
+function finish() {
+  mode = 'end';
+  sound.hush();
+  keys.clear();
+  touch.rain = null;
+  storm.raining = storm.drinking = 0;
+  if (season.homes > 25) sim.flourish();
+  pushState();
+  shared.uGreen.value = clamp(0.35 + sim.cover);
+  endPictures();
+  hud.account(season, sim);
+  slide(50);
+  screen('end');
+}
+function endPictures() {
+  $('before').getContext('2d').drawImage(dry[painted ? 1 : 0], 0, 0);
+  photograph($('after'));
+}
+function slide(v) {
+  $('slide').value = v;
+  $('compare').style.setProperty('--cut', `${v}%`);
+}
+function savePicture() {
+  const c = document.createElement('canvas');
+  c.width = 1200;
+  c.height = 1530;
+  const g = c.getContext('2d');
+  g.fillStyle = painted ? '#e6b13a' : '#16272c';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage($('before'), 0, 0);
+  g.drawImage($('after'), 0, 683);
+  g.fillStyle = painted ? '#2b1a16' : '#eef4f1';
+  g.font = "46px 'Tiro Devanagari Hindi', serif";
+  g.fillText($('endTitle').textContent, 36, 1420);
+  g.font = '29px Mukta, sans-serif';
+  g.fillText(season.villages.map((v) => `${v.name} ${v.homes} of ${HOMES} homes`).join(',  '), 36, 1480);
+  g.textAlign = 'right';
+  g.font = "40px 'Tiro Devanagari Hindi', serif";
+  g.fillText('मानसून', 1164, 1420);
+  const a = document.createElement('a');
+  a.download = 'my-monsoon.png';
+  a.href = c.toDataURL('image/png');
+  a.click();
+}
+$('start').onclick = play;
+$('pause').onclick = togglePause;
+$('resume').onclick = togglePause;
+$('finish').onclick = () => {
+  sound.pause(false);
+  newYear();
+  play();
+};
+$('mute').onclick = toggleSound;
+for (const b of document.querySelectorAll('.look')) {
+  b.onclick = () => {
+    toggleLook();
+    b.blur();
+  };
+}
+$('save').onclick = savePicture;
+$('slide').oninput = (e) => slide(e.target.value);
+$('again').onclick = () => {
+  year++;
+  newYear();
+  play();
+};
+document.addEventListener('visibilitychange', () => document.hidden && mode === 'play' && togglePause());
+
+function react(e) {
+  hud.tell(e, season);
+  if (e.type === 'strike') {
+    flash = calmLight ? 0.1 : 0.55;
+    shared.uFlashPos.value.set(storm.x, storm.y, storm.z);
+    bolt.userData.strike(new THREE.Vector3(storm.x, storm.y - storm.radius * 0.1, storm.z), e.x, e.z);
+    sound.thunder();
+    shake = 1.4;
+  }
+  if (e.type === 'slide') {
+    slides.userData.fall(e);
+    sound.rumble();
+  }
+  if (e.type === 'opened' || e.type === 'burst') {
+    slides.userData.open(e);
+    sound.rumble(2.8, 0.6);
+  }
+  if (e.type === 'surge') sound.rumble(4, 0.4);
+  if (e.type === 'broke') sound.rumble(2.5, 0.35);
+  if (['left', 'washed', 'burnt'].includes(e.type)) villages.userData.lose(e.village.i, e.type, e.n);
+  if (e.type === 'state' && (e.state === 'flood' || e.state === 'dry')) sound.bell();
+}
+
+// ---------- loop ----------
+const auto = query.has('auto');
+let last = performance.now();
+let time = 0;
+let frame = 0;
+let ground = 0;
+function advance(dt) {
+  if (mode !== 'play') return;
+  const input = auto ? robot.input() : readInput();
+  if (input.strike && storm.charge < 1 && !auto) hud.say('Lightning is still gathering. A yellow bolt means it is ready.', 1, 3);
+  season.step(input, dt);
+  for (const e of season.events.splice(0)) react(e);
+  if (season.over) finish();
+}
+function loop(now) {
+  requestAnimationFrame(loop);
+  const ms = now - last;
+  last = now;
+  if (mode === 'paused') return;
+  const dt = Math.min(0.05, ms / 1000);
+  time += dt;
+  frame++;
+  advance(dt);
+  blend = clamp(blend + (mode === 'title' ? -dt : dt) / 2.4);
+  if (frame % 2 === 0) pushState();
+
+  const last3 = season.month === 2 && mode === 'play';
+  const goalTone = clamp((season.time / 285) * 0.55 + sim.cover * 0.7);
+  tone += (goalTone - tone) * Math.min(1, dt * 1.2);
+  gloom += ((last3 ? 0.5 + 0.42 * Math.min(1, season.surge) : 0) - gloom) * Math.min(1, dt * 0.7);
+  flash *= Math.exp(-dt * 5);
+  ground += (Math.max(0, field.at(storm.x, storm.z)) - ground) * Math.min(1, dt * 4);
+  shared.uTime.value = time;
+  if (mode !== 'end') shared.uGreen.value = tone;
+  shared.uGloom.value = gloom;
+  shared.uStorm.value.set(storm.x, storm.y, storm.z);
+  shared.uStormR.value = storm.radius;
+  shared.uRain.value = storm.raining;
+  shared.uDrink.value = storm.drinking;
+  shared.uWater.value = storm.water;
+  shared.uFlash.value = flash < 0.004 ? 0 : flash;
+  cloudUniforms.uGroundY.value = ground - 3;
+  villages.userData.update(dt, season.villages);
+  front.userData.update(season.gust, dt);
+  slides.userData.update(dt);
+  flames.userData.update(sim);
+  bolt.userData.update(dt);
+  shower.userData.update(mode === 'play' ? season.shower : null, dt);
+  hills.userData.update(last3 ? 0.35 + 0.65 * Math.min(1, season.surge) : 0, dt);
+  moveCamera(dt, time);
+  const ahead = 38;
+  grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
+  dust.material.uniforms.uCentre.value.copy(grass.material.uniforms.uCentre.value);
+  view.render();
+  if (ms < 200) view.adapt(ms);
+  if (mode === 'play') {
+    hud.update(season, camera, dt, frame);
+    sound.update({ rain: storm.raining, speed: Math.hypot(storm.vx, storm.vz) / 50, green: tone, drinking: storm.drinking, gust: season.windOnStorm, hills: last3 ? 0.4 + season.surge : 0 });
+  }
+}
+newYear();
+setLook(painted);
+
+// For checking the look: ?auto lets the robot play, &skip=60 jumps ahead that many seconds.
+if (auto) {
+  play();
+  for (let t = 0; t < Number(query.get('skip') || 0) && mode === 'play'; t += 1 / 30) advance(1 / 30);
+  tone = clamp((season.time / 285) * 0.55 + sim.cover * 0.7);
+  blend = 1;
+  camYaw = storm.yaw;
+} else screen('title');
+window.monsoon = { view, sound, get sim() { return sim; }, get storm() { return storm; }, get season() { return season; }, get mode() { return mode; } };
+requestAnimationFrame(loop);
