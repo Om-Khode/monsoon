@@ -8,6 +8,8 @@ You are this year's rain. Three villages are waiting. Bring too little and famil
 
 One year takes about five minutes. The river carries rain down the valley, so a village can flood from rain that fell somewhere else. Forest holds water back and breaks the hot wind. In the last month the hills pour by themselves, and you have to drink the flood before it reaches the houses.
 
+Then comes the next year. The forest you grew stays, partly, and lost homes stay lost. Each later year brings its own trouble, told at the start: late rains, a cloudburst, fires, broken hills or a great wind. From the fourth year on, two come together. How many years can you keep the valley alive? It is saved in your browser, so you can close the page between years.
+
 ## Controls
 
 | | Keyboard | Touch |

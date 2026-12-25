@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { buildHeightfield, buildRiver, Sim, Storm, SN, VILLAGES, clamp } from './world.js';
-import { Season, MONTHS, HOMES } from './season.js';
+import { buildHeightfield, buildRiver, SN, VILLAGES, clamp } from './world.js';
+import { HOMES } from './season.js';
+import { KINDS, newValley, begin, turn, pack, unpack } from './valley.js';
 import * as robots from './robot.js';
 import { shared, sun } from './shared.js';
 import { makeTextures } from './textures.js';
 import { REACH, stick } from './stick.js';
 import { makeGround, makeSea, makeRiver, makeSky, makeTanks } from './land.js';
 import { makePlants, makeGrass, makeVillages, makeRain, makeShower, makeDust, makeBirds } from './life.js';
-import { makeDustFront, makeSlides, makeFlames, makeBolt, makeHillRain } from './trouble.js';
+import { makeDustFront, makeCracks, makeSlides, makeFlames, makeBolt, makeHillRain } from './trouble.js';
 import { View } from './view.js';
 import { Sound } from './sound.js';
 import { Hud } from './hud.js';
@@ -21,8 +22,35 @@ await new Promise((r) => setTimeout(r, 30)); // let the loading text paint
 const field = buildHeightfield();
 const baking = makeTextures(field, sun);
 const ground = makeGround(field);
-let year = Number(query.get('year')) || 1;
 let sim, storm, season, robot;
+
+// ---------- the valley, kept in this browser from year to year ----------
+const store = {
+  get: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key, value) => {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch {
+      // Private windows may refuse. The game goes on, it is only not kept.
+    }
+  },
+};
+let valley = unpack(store.get('monsoon-valley')) || newValley();
+let best = Number(store.get('monsoon-best')) || 0; // the most years one valley was kept alive
+// For checking: ?year=4&kind=fire+wind goes straight to such a year.
+let forced = null;
+const trial = query.has('year') || query.has('kind') || query.has('auto'); // never touches what is kept
+if (query.has('year') || query.has('kind')) {
+  valley = { ...newValley(Number(query.get('seed')) || 1), year: Number(query.get('year')) || 2 };
+  forced = query.has('kind') ? query.get('kind').split(/[ +]/).filter((k) => KINDS[k]) : null;
+}
 
 const stateTexture = new THREE.DataTexture(new Uint8Array(SN * SN * 4), SN, SN);
 stateTexture.minFilter = stateTexture.magFilter = THREE.LinearFilter;
@@ -39,12 +67,13 @@ const plants = makePlants(field);
 const dust = makeDust();
 const villages = makeVillages(field);
 const front = makeDustFront();
+const cracks = makeCracks(field);
 const slides = makeSlides(field);
 const flames = makeFlames(field);
 const bolt = makeBolt(field);
 const hills = makeHillRain();
 const shower = makeShower();
-view.scene.add(makeSky(), ground, makeSea(), river, makeTanks(), plants, grass, villages, makeRain(), dust, makeBirds(), front, slides, flames, bolt, hills, shower);
+view.scene.add(makeSky(), ground, makeSea(), river, makeTanks(), plants, grass, villages, makeRain(), dust, makeBirds(), front, cracks, slides, flames, bolt, hills, shower);
 const cloudUniforms = view.world.cloud.material.uniforms;
 const sound = new Sound();
 const hud = new Hud();
@@ -65,7 +94,7 @@ view.onLevel = (l) => {
   shared.uNoise.value.needsUpdate = true;
 };
 const GRAPHICS = ['auto', 'light', 'medium', 'full'];
-const asked = query.get('graphics') || localStorage.getItem('monsoon-graphics');
+const asked = query.get('graphics') || store.get('monsoon-graphics');
 let graphics = GRAPHICS.includes(asked) ? asked : 'auto';
 function setGraphics(name) {
   graphics = name;
@@ -75,7 +104,7 @@ function setGraphics(name) {
 }
 
 // ---------- the two looks ----------
-let painted = query.has('painted') || (!query.has('real') && localStorage.getItem('monsoon-look') === 'painted');
+let painted = query.has('painted') || (!query.has('real') && store.get('monsoon-look') === 'painted');
 function setLook(on) {
   painted = on;
   view.setPainted(on);
@@ -84,7 +113,7 @@ function setLook(on) {
 }
 function toggleLook() {
   setLook(!painted);
-  localStorage.setItem('monsoon-look', painted ? 'painted' : 'real');
+  store.set('monsoon-look', painted ? 'painted' : 'real');
   if (mode === 'paused') view.render();
   if (mode === 'end') endPictures();
 }
@@ -226,21 +255,22 @@ let flash = 0;
 let gloom = 0;
 
 function newYear() {
-  sim = new Sim(field);
-  storm = new Storm(field, sim);
-  season = new Season(sim, storm, year);
+  ({ sim, storm, season } = begin(field, valley, forced || undefined));
   robot = new (robots[query.get('bot')] || robots.Careful)(season);
   stateTexture.image.data = sim.pixels;
-  tone = flash = gloom = 0;
-  shared.uGreen.value = shared.uGloom.value = shared.uFlash.value = 0;
-  villages.userData.reset();
+  flash = gloom = 0;
+  tone = clamp(sim.cover * 0.7);
+  shared.uGreen.value = tone;
+  shared.uGloom.value = shared.uFlash.value = 0;
+  villages.userData.reset(valley.homes);
+  cracks.userData.reset();
   front.userData.reset();
   slides.userData.reset();
   // Nothing of last year may show in this year's first picture.
   flames.userData.update(sim);
   shower.visible = hills.visible = bolt.visible = false;
   villages.userData.update(0, season.villages);
-  hud.reset(season, year);
+  hud.reset(season);
   pushState();
 }
 function pushState() {
@@ -249,7 +279,7 @@ function pushState() {
   river.userData.update(sim.river);
   season.villages.forEach((v, i) => (shared.uVill.value[i].w = v.tank));
 }
-// The dry valley as it was when the year began, photographed in each look when that look first needs it.
+// The valley as it was when the year began, photographed in each look when that look first needs it.
 const dry = [false, true].map(() => Object.assign(document.createElement('canvas'), { width: 1200, height: 675, taken: false }));
 let first = null;
 function dryPicture() {
@@ -258,10 +288,10 @@ function dryPicture() {
   c.taken = true;
   const now = { green: sim.green, wet: sim.wet, ash: sim.ash, fire: sim.fire, river: sim.river };
   const tone = shared.uGreen.value;
-  const passing = [front, slides, flames, shower, hills, bolt].filter((o) => o.visible);
+  const passing = [front, cracks, slides, flames, shower, hills, bolt].filter((o) => o.visible);
   passing.forEach((o) => (o.visible = false));
   Object.assign(sim, first.land);
-  shared.uGreen.value = 0;
+  shared.uGreen.value = first.tone;
   pushState();
   shared.uVill.value.forEach((v, i) => (v.w = first.tanks[i]));
   villages.userData.whole(true);
@@ -278,13 +308,15 @@ function play() {
   first = {
     land: { green: sim.green.slice(), wet: sim.wet.slice(), ash: sim.ash.slice(), fire: new Map(), river: sim.river.slice() },
     tanks: season.villages.map((v) => v.tank),
+    tone,
   };
   dry.forEach((c) => (c.taken = false));
   dryPicture();
   mode = 'play';
   screen('play');
   $('start').blur();
-  hud.chapter(0);
+  hud.chapter(0, season);
+  $('finish').textContent = season.year === 1 ? 'Start this year again' : FRESH;
 }
 function togglePause() {
   if (mode === 'play') {
@@ -312,11 +344,20 @@ function finish() {
   touch.rain = null;
   letGo();
   storm.raining = storm.drinking = 0;
+  const past = valley;
+  valley = turn(past, season);
+  forced = null;
+  const lasted = season.homes ? season.year : season.year - 1;
+  best = Math.max(best, lasted);
+  if (!trial) {
+    store.set('monsoon-valley', season.homes ? pack(valley) : null);
+    store.set('monsoon-best', String(best));
+  }
   if (season.homes > 25) sim.flourish();
   pushState();
   shared.uGreen.value = clamp(0.35 + sim.cover);
   endPictures();
-  hud.account(season, sim);
+  hud.account(season, valley, { lasted, best });
   slide(50);
   screen('end');
 }
@@ -341,7 +382,7 @@ function savePicture() {
   g.font = "46px 'Tiro Devanagari Hindi', serif";
   g.fillText($('endTitle').textContent, 36, 1420);
   g.font = '29px Mukta, sans-serif';
-  g.fillText(season.villages.map((v) => `${v.name} ${v.homes} of ${HOMES} homes`).join(',  '), 36, 1480);
+  g.fillText((season.year > 1 ? `Year ${season.year}.  ` : '') + season.villages.map((v) => `${v.name} ${v.homes} of ${HOMES} homes`).join(',  '), 36, 1480);
   g.textAlign = 'right';
   g.font = "40px 'Tiro Devanagari Hindi', serif";
   g.fillText('मानसून', 1164, 1420);
@@ -350,18 +391,50 @@ function savePicture() {
   a.href = c.toDataURL('image/png');
   a.click();
 }
+const FRESH = 'Start a new valley';
+// Giving up a valley cannot be undone, so it takes two presses.
+function twice(button, act) {
+  let armed = false;
+  const calm = () => {
+    if (armed) button.textContent = FRESH;
+    armed = false;
+  };
+  button.onclick = () => {
+    if (season.year > 1 && !armed) {
+      armed = true;
+      button.textContent = 'This valley will be lost. Press again';
+      return;
+    }
+    calm();
+    act();
+  };
+  button.onblur = calm;
+}
+function abandon() {
+  valley = newValley();
+  if (!trial) store.set('monsoon-valley', null);
+}
+$('start').textContent = valley.year > 1 ? `Continue with year ${valley.year}` : 'Begin the year';
+$('fresh').hidden = valley.year === 1;
+$('fresh').textContent = FRESH;
+twice($('fresh'), () => {
+  abandon();
+  newYear();
+  play();
+});
 $('start').onclick = play;
 $('pause').onclick = togglePause;
 $('resume').onclick = togglePause;
-$('finish').onclick = () => {
+twice($('finish'), () => {
   sound.pause(false);
+  if (season.year > 1) abandon();
   newYear();
   play();
-};
+});
 $('mute').onclick = toggleSound;
 $('graphics').onclick = () => {
   setGraphics(GRAPHICS[(GRAPHICS.indexOf(graphics) + 1) % GRAPHICS.length]);
-  localStorage.setItem('monsoon-graphics', graphics);
+  store.set('monsoon-graphics', graphics);
   view.render();
 };
 for (const b of document.querySelectorAll('.look')) {
@@ -373,7 +446,6 @@ for (const b of document.querySelectorAll('.look')) {
 $('save').onclick = savePicture;
 $('slide').oninput = (e) => slide(e.target.value);
 $('again').onclick = () => {
-  year++;
   newYear();
   play();
 };
@@ -396,6 +468,15 @@ function react(e) {
     slides.userData.open(e);
     sound.rumble(2.8, 0.6);
   }
+  if (e.type === 'dry') {
+    // From a cloud too high and thin to see, and without rain.
+    if (!calmLight) flash = Math.max(flash, 0.3);
+    shared.uFlashPos.value.set(e.x, 90, e.z);
+    bolt.userData.strike(new THREE.Vector3(e.x + 14, 150, e.z - 10), e.x, e.z);
+    sound.thunder(0.5);
+  }
+  if (e.type === 'rumble') sound.rumble(3, 0.25);
+  if (e.type === 'crack') sound.rumble(1.6, 0.35);
   if (e.type === 'surge') sound.rumble(4, 0.4);
   if (e.type === 'broke') sound.rumble(2.5, 0.35);
   if (['left', 'washed', 'burnt'].includes(e.type)) villages.userData.lose(e.village.i, e.type, e.n);
@@ -430,10 +511,11 @@ function loop(now) {
   blend = clamp(blend + (mode === 'title' ? -dt : dt) / 2.4);
   if (frame % 4 === 0) pushState();
 
-  const last3 = season.month === 2 && mode === 'play';
+  const pouring = season.pouring && mode === 'play';
+  const soaked = season.soaked && season.month === 1 && mode === 'play';
   const goalTone = clamp((season.time / 285) * 0.55 + sim.cover * 0.7);
   tone += (goalTone - tone) * Math.min(1, dt * 1.2);
-  gloom += ((last3 ? 0.5 + 0.42 * Math.min(1, season.surge) : 0) - gloom) * Math.min(1, dt * 0.7);
+  gloom += ((pouring ? 0.5 + 0.42 * Math.min(1, season.surge) : 0) - gloom) * Math.min(1, dt * 0.7);
   flash *= Math.exp(-dt * 5);
   floor += (Math.max(0, field.at(storm.x, storm.z)) - floor) * Math.min(1, dt * 4);
   shared.uTime.value = time;
@@ -447,12 +529,13 @@ function loop(now) {
   shared.uFlash.value = flash < 0.004 ? 0 : flash;
   cloudUniforms.uGroundY.value = floor - 3;
   villages.userData.update(dt, season.villages);
-  front.userData.update(season.gust, dt);
+  front.userData.update(season.gust, dt, view.level.lite);
+  cracks.userData.update(season.cracks, dt);
   slides.userData.update(dt);
   flames.userData.update(sim);
   bolt.userData.update(dt);
   shower.userData.update(mode === 'play' ? season.shower : null, dt);
-  hills.userData.update(last3 ? 0.35 + 0.65 * Math.min(1, season.surge) : 0, dt);
+  hills.userData.update(pouring ? 0.35 + 0.65 * Math.min(1, season.surge) : soaked ? 0.5 : 0, dt);
   moveCamera(dt, time);
   const ahead = 38;
   grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
@@ -461,7 +544,7 @@ function loop(now) {
   view.render();
   if (mode === 'play') {
     hud.update(season, camera, dt, frame);
-    sound.update({ rain: storm.raining, speed: Math.hypot(storm.vx, storm.vz) / 50, green: tone, drinking: storm.drinking, gust: season.windOnStorm, hills: last3 ? 0.4 + season.surge : 0 });
+    sound.update({ rain: storm.raining, speed: Math.hypot(storm.vx, storm.vz) / 50, green: tone, drinking: storm.drinking, gust: season.windOnStorm, hills: pouring ? 0.4 + season.surge : soaked ? 0.4 : 0 });
   }
 }
 newYear();

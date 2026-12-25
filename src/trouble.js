@@ -25,11 +25,12 @@ export function makeDustFront() {
   const power = new Uint8Array(48 * 4);
   const tex = new THREE.DataTexture(power, 48, 1);
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  const u = { uGust: { value: new THREE.Vector4(0, 0, 95, 0) }, uPower: { value: tex } };
+  const u = { uGust: { value: new THREE.Vector4(0, 0, 95, 0) }, uPower: { value: tex }, uDeep: { value: 88 } };
   const m = material(
     /* glsl */ `
     attribute vec4 aRnd;
     uniform vec4 uGust;
+    uniform float uDeep;
     uniform sampler2D uPower;
     varying vec2 vQ, vR;
     varying float vA;
@@ -37,12 +38,12 @@ export function makeDustFront() {
     void main() {
       float p = texture2D(uPower, vec2(aRnd.y, 0.5)).r;
       float back = aRnd.x * aRnd.x;
-      vec2 at = vec2(uGust.x - back * 88.0, uGust.y + (aRnd.y - 0.5) * 2.0 * uGust.z);
+      vec2 at = vec2(uGust.x - back * uDeep, uGust.y + (aRnd.y - 0.5) * 2.0 * uGust.z);
       at.y += sin(uTime * 0.8 + aRnd.w * 20.0) * 5.0;
       float ground = max(0.0, texture2D(uLand, at / W + 0.5).r);
       float roll = fract(aRnd.w + uTime * 0.22);
       vec3 c = vec3(at.x + (roll - 0.5) * 16.0, ground + 2.0 + aRnd.z * aRnd.z * 40.0 * (1.0 - 0.6 * back) + sin(roll * 6.28) * 3.0, at.y);
-      float size = 9.0 + 13.0 * aRnd.w;
+      float size = (9.0 + 13.0 * aRnd.w) * (uDeep > 100.0 ? 1.35 : 1.0);
       vec4 v = viewMatrix * vec4(c, 1.0);
       v.xy += position.xy * size;
       vQ = position.xy;
@@ -77,16 +78,20 @@ export function makeDustFront() {
     }`,
     { transparent: true, depthWrite: false, uniforms: u },
   );
-  const o = mesh(cards(620, 41), m, 5);
+  const g = cards(1100, 41);
+  g.instanceCount = 620;
+  const o = mesh(g, m, 5);
   o.visible = false;
-  o.userData.update = (gust, dt) => {
-    const g = u.uGust.value;
-    g.w = Math.max(0, Math.min(1, g.w + (gust && gust.x < 330 ? dt * 0.8 : -dt * 0.6)));
-    o.visible = g.w > 0.01;
+  o.userData.update = (gust, dt, lite) => {
+    const at = u.uGust.value;
+    at.w = Math.max(0, Math.min(1, at.w + (gust && gust.x < 330 ? dt * 0.8 : -dt * 0.6)));
+    o.visible = at.w > 0.01;
     if (!gust) return;
-    g.x = gust.x;
-    g.y = gust.z;
-    g.z = gust.half;
+    at.x = gust.x;
+    at.y = gust.z;
+    at.z = gust.half;
+    u.uDeep.value = gust.deep - 7;
+    g.instanceCount = !gust.great ? 620 : lite ? 400 : 950; // its cards are larger, so it takes fewer of them
     for (let i = 0; i < 48; i++) power[i * 4] = gust.power[i] * 255;
     tex.needsUpdate = true;
   };
@@ -95,6 +100,84 @@ export function makeDustFront() {
     o.visible = false;
   };
   return o;
+}
+
+// The ground tears open on a slope that is about to fall. A patch laid over the land, one for each slope.
+export function makeCracks(field) {
+  const group = new THREE.Group();
+  const N = 16;
+  const R = 26;
+  const patch = () => {
+    const g = new THREE.PlaneGeometry(2, 2, N, N).rotateX(-Math.PI / 2);
+    const u = { uAge: { value: 0 }, uShow: { value: 0 } };
+    const m = material(
+      /* glsl */ `
+      varying vec3 vP;
+      varying vec2 vQ;
+      void main() {
+        vP = position;
+        vQ = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+      }`,
+      /* glsl */ `
+      uniform float uAge, uShow;
+      varying vec3 vP;
+      varying vec2 vQ;
+      void main() {
+        vec4 n = texture2D(uNoise, vP.xz * 0.011);
+        float r = length(vQ * vec2(1.0, 0.86)) + (n.r - 0.5) * 0.5;
+        float open = smoothstep(1.0, 0.35, r) * (0.35 + 0.65 * uAge);
+        float line = smoothstep(open * 0.42, open * 0.42 - 0.10, n.g) * step(0.02, open);
+        vec3 c = mix(vec3(0.26, 0.15, 0.09), vec3(0.055, 0.032, 0.022), line);
+        float a = max(line, smoothstep(0.95, 0.55, r) * 0.45) * uShow;
+        if (a < 0.02) discard;
+        if (uPaint > 0.5) {
+          gl_FragColor = vec4(mix(pig(0.80, 0.50, 0.36), pig(0.22, 0.12, 0.13), line), max(line, 0.5 * cut(0.9 - r)) * uShow);
+          return;
+        }
+        vec3 col = c * (sunColor() * 0.6 * stormShade(vP) + ambient(vec3(0.0, 1.0, 0.0)));
+        gl_FragColor = vec4(haze(col, vP), a);
+      }`,
+      { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, uniforms: u },
+    );
+    const o = mesh(g, m, 1);
+    o.visible = false;
+    o.userData = { u, crack: null };
+    return o;
+  };
+  group.add(patch(), patch());
+  group.userData = {
+    update(cracks, dt) {
+      for (const o of group.children) {
+        const d = o.userData;
+        if (d.crack && !cracks.includes(d.crack)) d.crack = null;
+        if (!d.crack && d.u.uShow.value < 0.01) {
+          const c = cracks.find((q) => !group.children.some((p) => p.userData.crack === q));
+          if (c) {
+            d.crack = c;
+            const p = o.geometry.attributes.position;
+            for (let i = 0; i < p.count; i++) {
+              const x = c.x + ((i % (N + 1)) / N - 0.5) * 2 * R;
+              const z = c.z + (Math.floor(i / (N + 1)) / N - 0.5) * 2 * R;
+              p.setXYZ(i, x, field.at(x, z) + 0.35, z);
+            }
+            p.needsUpdate = true;
+          }
+        }
+        d.u.uShow.value = Math.max(0, Math.min(1, d.u.uShow.value + (d.crack ? dt * 2 : -dt * 0.8)));
+        if (d.crack) d.u.uAge.value = 1 - Math.max(0, d.crack.left) / 14;
+        o.visible = d.u.uShow.value > 0.01;
+      }
+    },
+    reset() {
+      for (const o of group.children) {
+        o.userData.crack = null;
+        o.userData.u.uShow.value = 0;
+        o.visible = false;
+      }
+    },
+  };
+  return group;
 }
 
 // Rocks and mud that fall across the river, and fly apart when struck.

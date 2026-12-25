@@ -769,24 +769,34 @@ export function makeVillages(field) {
   ));
 
   const target = new Float32Array(spots.count);
+  const start = new Float32Array(spots.count * 2); // houses that already stood empty when the year began
+  const order = (village, k) => village * HOMES + ((k * 5) % HOMES);
   group.userData = {
     // Shows every home as it was at the start, while a picture is taken.
     whole(yes) {
       if (yes) {
         this.kept = fate.array.slice();
-        fate.array.fill(0);
+        fate.array.set(start);
       } else fate.array.set(this.kept);
       fate.needsUpdate = true;
     },
-    reset() {
-      fate.array.fill(0);
+    reset(homes) {
+      start.fill(0);
       target.fill(0);
+      homes.forEach((n, village) => {
+        for (let k = 0; k < HOMES - n; k++) {
+          const h = order(village, k);
+          target[h] = start[h * 2] = LEFT;
+          start[h * 2 + 1] = 1;
+        }
+      });
+      fate.array.set(start);
       fate.needsUpdate = true;
     },
     lose(village, how, n) {
       const kind = { left: LEFT, washed: WASHED, burnt: BURNT }[how];
       for (let k = 0; k < HOMES && n > 0; k++) {
-        const h = village * HOMES + ((k * 5) % HOMES);
+        const h = order(village, k);
         if (target[h]) continue;
         target[h] = kind;
         fate.array[h * 2] = kind;

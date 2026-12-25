@@ -193,6 +193,8 @@ export class Sim {
     this.banks = [];
     this.tick = 0;
     this.cover = 0; // share of the valley that is green
+    this.spread = 3.8; // how fast a fire runs
+    this.wave = 14; // how much of the river is swept by a dam that opens
     this.valley = 0;
     this.part = [0, 0, 0, 0];
     this.cell = S / SN;
@@ -210,6 +212,14 @@ export class Sim {
         this.fertility[k] = 0.75 + 0.5 * noise2(x * 0.03, z * 0.03);
       }
     }
+    this.paint();
+  }
+
+  // Adds up the green once, for a valley that does not begin bare.
+  count() {
+    this.part.fill(0);
+    for (let j = 1; j < SN - 1; j++) for (let i = 1; i < SN - 1; i++) if (this.land[j * SN + i] === 2) this.part[(j - 1) & 3] += this.green[j * SN + i];
+    this.cover = this.part.reduce((a, b) => a + b) / this.valley;
     this.paint();
   }
 
@@ -290,7 +300,7 @@ export class Sim {
   // Everything held back comes down at once.
   open(dam) {
     this.dams.splice(this.dams.indexOf(dam), 1);
-    for (let i = dam.i; i < Math.min(RN, dam.i + 14); i++) this.river[i] += dam.pond * 1.5;
+    for (let i = dam.i; i < Math.min(RN, dam.i + this.wave); i++) this.river[i] += dam.pond * 1.5;
     return dam.pond;
   }
 
@@ -317,7 +327,7 @@ export class Sim {
       fire.set(k, left - dt);
       // Wind feeds a fire and carries it east.
       const gale = this.wind ? this.wind(...this.position(k % SN, Math.floor(k / SN))) : 0;
-      if (fire.size > 2600 || this.dice() > dt * 3.8 * (1 + 1.6 * gale)) continue;
+      if (fire.size > 2600 || this.dice() > dt * this.spread * (1 + 1.6 * gale)) continue;
       const n = gale > 0.2 && this.dice() < 0.6 ? k + 1 : k + [1, -1, SN, -SN][Math.floor(this.dice() * 4)];
       if (!fire.has(n) && green[n] > 0.35 && wet[n] < 0.3) fire.set(n, 3.5);
     }

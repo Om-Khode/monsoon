@@ -27,6 +27,7 @@
       <div class="row">
         <button id="start" class="go">Begin the year</button>
         <button class="plain look"></button>
+        <button id="fresh" class="plain" hidden></button>
       </div>
       <dl class="keys">
         <div><dt>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>to move</dd></div>
@@ -52,10 +53,11 @@
       <button id="pause">Pause</button>
     </div>
     <div id="frame" aria-hidden="true"></div>
-    <div id="chapter" aria-hidden="true"><strong></strong><span></span></div>
+    <div id="chapter" aria-hidden="true"><strong></strong><div></div></div>
 
     <section id="paused" class="screen" aria-label="Paused">
       <h2>Paused</h2>
+      <div id="thisYear" class="kinds"></div>
       <dl class="help">
         <dt>A village is flooding</dt>
         <dd>Hover over it without raining and your cloud drinks the water. If your cloud is full, rain it out on dry land first.</dd>
@@ -78,6 +80,7 @@
       <div class="account">
         <h2 id="endTitle"></h2>
         <ul id="endList"></ul>
+        <div id="next" class="kinds" role="status"></div>
         <div class="row">
           <button id="again" class="go">Begin the next year</button>
           <button id="save" class="plain">Save picture</button>

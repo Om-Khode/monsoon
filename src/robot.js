@@ -22,6 +22,15 @@ export class Careful {
     return plan;
   }
 
+  // The one habit: floods belong to the last month.
+  get wary() {
+    return this.season.month === 2;
+  }
+
+  get enough() {
+    return 0.74;
+  }
+
   plan() {
     const { storm, sim, villages, month, monthTime } = this.season;
     const go = (x, z, rest = {}) => {
@@ -34,8 +43,8 @@ export class Careful {
       const g = go(dam.x, dam.z);
       return { ...g, strike: g.far < 22 && storm.charge >= 1 };
     }
-    if (month === 2) {
-      const next = this.season.surges.find((g) => monthTime < g.at + g.length + 9);
+    if (this.wary) {
+      const next = this.season.floods.find((g) => monthTime < g.at + g.length + 9);
       let crest = 0;
       sim.river.forEach((r, i) => (crest = r > sim.river[crest] ? i : crest));
       const high = sim.river[crest] > 0.8;
@@ -59,7 +68,7 @@ export class Careful {
     }
     // Stay with one village until its tank is well filled.
     const driest = villages.filter((v) => v.homes).sort((a, b) => a.tank - b.tank)[0];
-    if (this.care && this.care.tank > 0.74) this.care = null;
+    if (this.care && this.care.tank > this.enough) this.care = null;
     if (!this.care && driest && driest.tank < 0.42) this.care = driest;
     if (this.care) {
       const g = go(this.care.x, this.care.z);
@@ -111,6 +120,52 @@ export class Careless {
     const s = steer(storm, x, z);
     if (!this.filling && s.far < 10) this.lane++;
     return { turn: s.turn, thrust: s.thrust, rain: !this.filling, strike: true };
+  }
+}
+
+// Reads the year and does what it asks for.
+export class Wise extends Careful {
+  get wary() {
+    return this.season.pouring || (this.season.soaked && this.season.month === 1);
+  }
+
+  // When several are thirsty, each gets a little.
+  get enough() {
+    return this.season.villages.filter((v) => v.homes && v.tank < 0.3).length > (this.care?.tank < 0.3 ? 1 : 0) ? 0.45 : 0.74;
+  }
+
+  plan() {
+    const { storm, sim, villages, gust, blaze } = this.season;
+    const lived = villages.filter((v) => v.homes);
+    const go = (x, z, rest = {}) => ({ rain: false, strike: false, ...steer(storm, x, z), ...rest });
+    const drink = () => go(storm.x, coastZ(storm.x) + 42);
+    if (sim.dams.length && storm.charge > 0.75) {
+      // The fullest one first.
+      const dam = [...sim.dams].sort((a, b) => b.pond - a.pond)[0];
+      const g = go(dam.x, dam.z);
+      return { ...g, strike: g.far < 22 && storm.charge >= 1 };
+    }
+    if (lived.some((v) => v.state === 'flood')) return super.plan();
+    // A cracking slope that can still be reached: grow trees on it.
+    const crack = this.season.cracks.filter((c) => c.left > Math.hypot(c.x - storm.x, c.z - storm.z) / 50 + 1.5).sort((a, b) => a.left - b.left)[0];
+    if (crack && storm.water > 0.12) {
+      const g = go(crack.x, crack.z);
+      return { ...g, rain: g.far < 24 };
+    }
+    if (blaze && (blaze.far < 30 || (blaze.far < 60 && !lived.some((v) => v.tank < 0.28)))) {
+      if (storm.water < 0.05) this.refill = true;
+      if (storm.water > 0.5) this.refill = false;
+      if (this.refill) return drink();
+      const g = go(blaze.x, blaze.z);
+      return { ...g, rain: g.far < storm.rainRadius };
+    }
+    if (gust?.great && gust.x < 60) {
+      // Be heavy when it comes, and break it just west of whoever has least.
+      if (gust.x < -170 && storm.water < 0.9) return drink();
+      const next = lived.filter((v) => v.x > gust.x - 40).sort((a, b) => a.tank - b.tank)[0];
+      if (next && storm.water > 0.4 && storm.charge > 0.6) return go(Math.max(gust.x + 8, next.x - 34), next.z);
+    }
+    return super.plan();
   }
 }
 

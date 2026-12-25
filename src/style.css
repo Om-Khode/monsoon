@@ -80,6 +80,8 @@ kbd { font: inherit; font-weight: 600; display: inline-block; min-width: 1.65rem
 .sign.dry, .sign.flood { animation: ring 0.9s ease-in-out infinite alternate; }
 .sign.gone { background: rgb(60 60 58 / 0.8); animation: none; }
 .sign.rock { background: rgb(74 52 40 / 0.94); padding-left: 0.8rem; }
+.sign.crack { animation: ring 0.9s ease-in-out infinite alternate; }
+.sign.blaze { background: rgb(158 48 20 / 0.95); }
 @keyframes ring { to { box-shadow: 0 0 0 0.28rem rgb(238 244 241 / 0.5); } }
 
 #bolt { position: absolute; left: 5.6rem; bottom: 1.75rem; width: 2.7rem; height: 4.4rem; pointer-events: auto; opacity: 0.8; }
@@ -97,9 +99,20 @@ kbd { font: inherit; font-weight: 600; display: inline-block; min-width: 1.65rem
 
 #chapter { position: fixed; inset: 13vh 0 auto; display: grid; justify-items: center; text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.9s; text-shadow: 0 2px 18px rgb(22 39 44 / 0.75), 0 1px 3px rgb(22 39 44 / 0.6); }
 #chapter.show { opacity: 1; }
-[data-screen='paused'] #chapter { visibility: hidden; }
+:is([data-screen='paused'], [data-screen='end']) #chapter { visibility: hidden; }
+#signs { transition: opacity 0.5s; }
+.announcing #signs { opacity: 0; }
+@media (max-width: 40rem) { .announcing #hint { opacity: 0 !important; } }
 #chapter strong { font: 400 clamp(3rem, 8vw, 6rem)/1 'Tiro Devanagari Hindi', serif; }
-#chapter span { margin-top: 0.6rem; font-size: 1.35rem; }
+#chapter div { margin-top: 0.6rem; font-size: 1.35rem; padding: 0 1.2rem; }
+/* More to read than the name of a month, so it gets a ground to stand on. */
+#chapter.long div { max-width: min(40rem, calc(100vw - 2rem)); margin-top: 0.9rem; padding: 0.8rem 1.3rem 0.75rem; background: rgb(22 39 44 / 0.82); border-radius: 0.3rem 1.4rem 1.4rem 1.4rem; font-size: 1.2rem; line-height: 1.35; text-shadow: none; text-align: left; }
+#chapter.long strong { font-size: clamp(2.6rem, 6vw, 4.4rem); }
+.kinds p + p, #chapter p + p { margin-top: 0.45rem; }
+.kinds b, #chapter b { font-weight: 600; }
+#thisYear { max-width: 36rem; }
+#thisYear:empty { display: none; }
+#next { max-width: 28rem; margin: 0 0 1.3rem; }
 #hint { position: absolute; left: 50%; bottom: 2.2rem; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16rem); padding: 0.45rem 1.1rem 0.4rem; background: rgb(22 39 44 / 0.74); border-radius: 0.3rem 1.2rem 1.2rem 1.2rem; text-align: center; opacity: 0; transition: opacity 0.4s; }
 #hint.show { opacity: 1; }
 .tools { position: fixed; top: 1.1rem; right: max(1.5rem, calc(var(--sr) + 0.5rem)); display: flex; gap: 1.2rem; opacity: 0; visibility: hidden; transition: opacity 0.5s; text-shadow: 0 1px 6px rgb(22 39 44 / 0.8); }
@@ -139,6 +152,8 @@ h2 { font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.1 'Tiro Devanagari Hindi', serif; }
   .tools { right: 1rem; gap: 0.8rem; }
   #news { top: 4.4rem; max-width: calc(100vw - 2rem); }
   #hint { bottom: 12.2rem; max-width: calc(100vw - 2rem); }
+  #endList { margin: 0.8rem 0 0.9rem; gap: 0.6rem; line-height: 1.3; }
+  #next { margin-bottom: 0.8rem; line-height: 1.3; }
 }
 /* A phone held sideways. */
 @media (max-height: 30rem) {
@@ -152,7 +167,7 @@ h2 { font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.1 'Tiro Devanagari Hindi', serif; }
   #endList { margin: 0.5rem 0 0.8rem; gap: 0.4rem; font-size: 0.95rem; line-height: 1.3; }
   #endList b { font-size: 1.15rem; }
   .account { display: flex; flex-direction: column; }
-  #endList { order: 1; } /* below the buttons, which must always be in reach */
+  #endList, #next { order: 1; } /* below the buttons, which must always be in reach */
   #endTitle { margin-bottom: 0.7rem; }
 }
 @media (max-height: 30rem) and (min-width: 34rem) { #end { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 1.4rem; } }
@@ -179,7 +194,7 @@ h2 { font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.1 'Tiro Devanagari Hindi', serif; }
 [data-look='painted'] .tools { top: 1.7rem; right: max(2rem, calc(var(--sr) + 0.5rem)); padding: 0.05rem 0.8rem; }
 [data-look='painted'] .sign { background: var(--paper); border: 1.5px solid #2b1a16; border-radius: 0; }
 [data-look='painted'] #hint { background: var(--orpiment); border: 1.5px solid #2b1a16; border-radius: 0; bottom: 2.6rem; }
-[data-look='painted'] :is(.sign.dry, .sign.low, .sign.rock) { background: var(--vermilion); color: #fbeecb; }
+[data-look='painted'] :is(.sign.dry, .sign.low, .sign.rock, .sign.blaze) { background: var(--vermilion); color: #fbeecb; }
 [data-look='painted'] :is(.sign.high, .sign.flood) { background: var(--indigo); color: #fbeecb; }
 [data-look='painted'] .sign.gone { background: #8d857c; }
 [data-look='painted'] :is(.sign.dry, .sign.low, .sign.high, .sign.flood) .pot { border-color: #fbeecb; }
@@ -197,6 +212,8 @@ h2 { font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.1 'Tiro Devanagari Hindi', serif; }
 [data-look='painted'] #stick { border-color: #2b1a16; background: rgb(243 223 176 / 0.45); }
 [data-look='painted'] #stick i { background: var(--vermilion); border: 2px solid #2b1a16; }
 [data-look='painted'] #chapter { inset: 15vh auto auto 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 4rem); padding: 1rem 2.6rem 0.9rem; background: var(--orpiment); border: 2px solid #2b1a16; box-shadow: 0 0 0 5px var(--vermilion), 0 0 0 7px #2b1a16; text-shadow: none; }
+[data-look='painted'] #chapter.long div { background: none; padding: 0; }
+@media (max-width: 40rem) { [data-look='painted'] #chapter.long { padding: 1rem 1.2rem 0.9rem; } }
 [data-look='painted'] #chapter strong { font-size: clamp(2.2rem, 4.4vw, 3.6rem); }
 [data-look='painted'] #title::before { display: none; }
 [data-look='painted'] #title { --pad: clamp(2rem, 4vw, 3.5rem); }
