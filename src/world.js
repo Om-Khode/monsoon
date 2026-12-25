@@ -194,6 +194,7 @@ export class Sim {
     this.tick = 0;
     this.cover = 0; // share of the valley that is green
     this.spread = 3.8; // how fast a fire runs
+    this.damp = 0; // 1: rain is falling everywhere, and fires die
     this.wave = 14; // how much of the river is swept by a dam that opens
     this.valley = 0;
     this.part = [0, 0, 0, 0];
@@ -327,7 +328,7 @@ export class Sim {
       fire.set(k, left - dt);
       // Wind feeds a fire and carries it east.
       const gale = this.wind ? this.wind(...this.position(k % SN, Math.floor(k / SN))) : 0;
-      if (fire.size > 2600 || this.dice() > dt * this.spread * (1 + 1.6 * gale)) continue;
+      if (fire.size > 2600 || this.dice() > dt * this.spread * (1 - 0.95 * this.damp) * (1 + 1.6 * gale)) continue;
       const n = gale > 0.2 && this.dice() < 0.6 ? k + 1 : k + [1, -1, SN, -SN][Math.floor(this.dice() * 4)];
       if (!fire.has(n) && green[n] > 0.35 && wet[n] < 0.3) fire.set(n, 3.5);
     }

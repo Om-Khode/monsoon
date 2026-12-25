@@ -1,7 +1,8 @@
 // Words, signs and gauges laid over the picture.
 import * as THREE from 'three';
 import { MONTHS, HOMES } from './season.js';
-import { KINDS, kindsFor } from './valley.js';
+import { KINDS, YEARS, troubleOf } from './valley.js';
+import { dateName, tell } from './day.js';
 import { clamp } from './world.js';
 import { advise, newKnown, notice } from './advice.js';
 
@@ -13,16 +14,24 @@ const WORD = { dry: 'No water', low: 'Thirsty', fine: '', high: 'Nearly full', f
 const count = (n, one, many) => `${['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'All thirteen'][n]} ${n === 1 ? one : many}`;
 
 // Writes what kind of year it is: a name in bold and one line on what to do about it, for each kind.
-function describe(el, kinds, before = '') {
+function describe(el, { kinds, mild }, before = '') {
   el.replaceChildren(
     ...kinds.map((k, i) => {
       const p = document.createElement('p');
       const b = document.createElement('b');
       b.textContent = `${KINDS[k].name}.`;
-      p.append(i ? '' : before, b, ` ${KINDS[k].line}`);
+      p.append(i ? '' : before, b, ` ${k === mild ? KINDS[k].mild : KINDS[k].line}`);
       return p;
     }),
   );
+}
+
+function losses(v) {
+  const parts = [];
+  if (v.left) parts.push(`${count(v.left, 'family', 'families')} left for want of water.`);
+  if (v.washed) parts.push(`${count(v.washed, 'home', 'homes')} washed away.`);
+  if (v.burnt) parts.push(`${count(v.burnt, 'home', 'homes')} burnt.`);
+  return parts.join(' ') || (v.homes === HOMES ? 'Every family is still here.' : 'Nobody was lost this year.');
 }
 
 export class Hud {
@@ -45,7 +54,9 @@ export class Hud {
     return { el, name: el.querySelector('b'), text: el.querySelector('small'), fill: el.querySelector('.pot i'), to: el.querySelector('.to') };
   }
 
-  reset(season) {
+  // today: this is the valley of the day, not one of the five years.
+  reset(season, today = false) {
+    this.today = today;
     $('signs').replaceChildren();
     this.signs = season.villages.map((v) => {
       const s = this.sign('');
@@ -54,7 +65,7 @@ export class Hud {
     });
     this.marks = [0, 1, 2, 3].map(() => Object.assign(this.sign('rock'), { hidden: true }));
     for (const m of this.marks) m.el.style.display = 'none';
-    describe($('thisYear'), season.kinds, `Year ${season.year}. `);
+    describe($('thisYear'), season, today ? 'Today’s valley. ' : `Year ${season.year} of ${YEARS}. `);
     this.newsLeft = 0;
     this.rank = 0;
     $('news').classList.remove('show');
@@ -74,8 +85,8 @@ export class Hud {
     const el = $('chapter');
     const kinds = (season && month === 0 && season.kinds) || [];
     el.classList.toggle('long', kinds.length > 0);
-    el.firstChild.textContent = kinds.length ? `Year ${season.year}` : MONTHS[month].name;
-    if (kinds.length) describe(el.lastChild, kinds);
+    el.firstChild.textContent = !kinds.length ? MONTHS[month].name : this.today ? 'Today’s valley' : season.year === YEARS ? 'The last year' : `Year ${season.year}`;
+    if (kinds.length) describe(el.lastChild, season);
     else el.lastChild.textContent = MONTHS[month].line;
     $('monthName').textContent = MONTHS[month].name;
     el.classList.add('show');
@@ -284,37 +295,68 @@ export class Hud {
   }
 
   // How the year went, and what the next one brings.
-  account(season, next, { lasted, best }) {
+  account(season, next) {
     const { homes, sim } = season;
     const lost = (v) => v.left + v.washed + v.burnt;
     const all = season.villages.reduce((n, v) => n + lost(v), 0);
     const part = all / (homes + all);
-    $('endTitle').textContent = !homes ? 'The valley is empty' : !all ? 'Nobody lost a home' : part <= 0.24 ? 'A good year' : part <= 0.54 ? 'A hard year' : 'A year they will not forget';
-    $('endList').replaceChildren(
-      ...season.villages.map((v, i) => {
-        const li = document.createElement('li');
-        const b = document.createElement('b');
-        b.textContent = v.name;
-        const parts = [];
-        if (!v.start) parts.push('Nobody lives here.');
-        else if (v.homes === HOMES) parts.push('Every family is still here.');
-        else if (!lost(v)) parts.push('Nobody was lost this year.');
-        if (v.left) parts.push(`${count(v.left, 'family', 'families')} left for want of water.`);
-        if (v.washed) parts.push(`${count(v.washed, 'home', 'homes')} washed away.`);
-        if (v.burnt) parts.push(`${count(v.burnt, 'home', 'homes')} burnt.`);
+    this.end('year', {
+      title: !homes ? 'The valley is empty' : !all ? 'Nobody lost a home' : part <= 0.24 ? 'A good year' : part <= 0.54 ? 'A hard year' : 'A year they will not forget',
+      again: homes ? `Begin ${next.year === YEARS ? 'the last year' : `year ${next.year}`}` : 'Begin a new valley',
+      list: season.villages.map((v, i) => {
+        const parts = [v.start ? losses(v) : 'Nobody lives here.'];
         if (v.homes) {
           const crop = sim.meanGreen(v.x, v.z, 42);
           parts.push(crop > 0.72 ? 'The harvest is good.' : crop > 0.4 ? 'The harvest is thin.' : 'The fields failed.');
         }
-        const come = next.come?.[i];
+        const come = homes && next.come?.[i];
         if (come) parts.push(`${count(come, 'family is', 'families are')} ${v.homes ? 'coming back' : 'settling here'}.`);
-        li.append(b, parts.join(' '));
+        return [v.name, parts.join(' ')];
+      }),
+    });
+    if (homes) describe($('next'), troubleOf(next.seed, next.year), next.year === YEARS ? 'The last year. ' : 'Next year. ');
+    else $('next').textContent = season.year > 1 ? `It lasted ${season.year - 1} of ${YEARS} years.` : 'It did not last a year.';
+  }
+
+  // After the fifth year: one light for each home, and a line for each year. best: the most lights before this valley.
+  accountLast(season, past, best) {
+    const { homes } = season;
+    const full = season.villages.length * HOMES;
+    this.end('last', {
+      title: `${homes} ${homes === 1 ? 'light' : 'lights'}`,
+      lead: homes === full ? 'Five monsoons have passed, and every home is still lived in.' : `Five monsoons have passed. Each light is a home you kept. ${full - homes} stayed dark.`,
+      again: 'Begin a new valley',
+      list: past.map(({ kinds, lost }, i) => [`Year ${YEARS - past.length + i + 1}`, `${kinds.length ? kinds.map((k) => KINDS[k].name).join(', ') : 'The first rain'}: ${lost || 'none'} lost`]),
+    });
+    $('next').textContent = !best ? '' : homes > best ? `Your best before this was ${best}.` : `Your best valley has ${best}.`;
+  }
+
+  // The valley of the day. r is what is kept of it, so this can be shown again later without the valley itself.
+  accountDay(r, phone) {
+    this.end('day', {
+      title: `${r.homes} of ${r.villages.length * HOMES} homes`,
+      lead: `Today’s valley, ${dateName(r.day)}.`,
+      list: r.villages.map((v) => [v.name, losses(v)]),
+      send: phone ? 'Send result' : 'Copy result',
+      share: tell(r),
+    });
+    $('next').textContent = 'Everyone gets this same valley today. A new one comes at midnight.';
+  }
+
+  end(kind, { title, lead = '', list, again = '', send = '', share = '' }) {
+    document.body.dataset.end = kind;
+    for (const [id, text] of [['endTitle', title], ['endLead', lead], ['again', again], ['send', send], ['share', share]]) {
+      $(id).textContent = text;
+      $(id).hidden = !text;
+    }
+    $('endList').replaceChildren(
+      ...list.map(([name, text]) => {
+        const li = document.createElement('li');
+        const b = document.createElement('b');
+        b.textContent = name;
+        li.append(b, ` ${text}`);
         return li;
       }),
     );
-    const years = (n) => `${n} ${n === 1 ? 'year' : 'years'}`;
-    if (homes) describe($('next'), kindsFor(next.seed, next.year), 'Next year: ');
-    else $('next').textContent = `${lasted ? `You kept this valley alive for ${years(lasted)}.` : 'This valley did not last a year.'} ${lasted < best ? `Your longest was ${years(best)}.` : lasted ? 'No valley of yours has lasted longer.' : ''}`;
-    $('again').textContent = homes ? `Begin year ${next.year}` : 'Begin a new valley';
   }
 }

@@ -37,16 +37,19 @@ const DRY = 0.12;
 
 export class Season {
   // The first year is always the same. Later years have their own kinds of trouble, see KINDS in valley.js.
-  constructor(sim, storm, year = 1, { seed = 0, kinds = [], homes = [HOMES, HOMES, HOMES] } = {}) {
+  // The one named by `mild` comes at about half strength. `hard`, 0 to 1, makes floods bigger and villages thirstier.
+  constructor(sim, storm, year = 1, { seed = 0, kinds = [], mild = null, hard = 0, homes = [HOMES, HOMES, HOMES] } = {}) {
     const r = rng(year * 7919 + seed * 13);
     this.r = r;
     const vary = (v, by) => (year === 1 ? v : v + (r() - 0.5) * 2 * by);
     const is = (kind) => kinds.includes(kind);
+    const by = (kind, full, half) => (mild === kind ? half : full);
     this.year = year;
     this.kinds = kinds;
-    this.hard = clamp((year - 3) / 9); // every year asks a little more, until the twelfth
+    this.mild = mild;
+    this.hard = hard;
     const surge = (month, g) => ({ month, length: g.length, at: vary(g.at, year === 1 ? 0 : 4), size: vary(g.size, 0.12) * (1 + 0.3 * this.hard) });
-    this.surges = [...(is('burst') ? EARLY.map((g) => surge(0, g)) : []), ...SURGES.map((g) => surge(2, g))];
+    this.surges = [...(is('burst') ? by('burst', EARLY, EARLY.slice(1).map((g) => ({ ...g, size: g.size * 0.85 }))).map((g) => surge(0, g)) : []), ...SURGES.map((g) => surge(2, g))];
     if (year > 1) sim.spread = 1.5; // old forest is damp underneath
     this.surge = 0;
     this.sim = sim;
@@ -61,17 +64,18 @@ export class Season {
     this.villages = VILLAGES.map((v, i) => ({
       ...v,
       i,
-      tank: (is('late') ? [0.17, 0.13, 0.2] : is('burst') ? [0.62, 0.58, 0.66] : [0.42, 0.36, 0.5])[i],
+      tank: (is('late') ? by('late', [0.15, 0.1, 0.18], [0.28, 0.24, 0.32]) : is('burst') ? by('burst', [0.62, 0.58, 0.66], [0.52, 0.47, 0.58]) : [0.42, 0.36, 0.5])[i],
       homes: homes[i],
       start: homes[i],
       left: 0,
       washed: 0,
       burnt: 0,
+      story: MONTHS.map(() => ({ left: 0, washed: 0, burnt: 0 })), // what was lost in each month
       worry: 0,
       state: 'fine',
       r: riverIndex(v.z),
     }));
-    if (is('late')) storm.water = 0.25;
+    if (is('late')) storm.water = by('late', 0.1, 0.45);
     this.blaze = null; // the burning edge nearest to a village
     this.plan = [];
     const on = (month, at, run) => this.plan.push({ month, at, run });
@@ -82,15 +86,21 @@ export class Season {
       on(month, at - CRACK, () => this.crack(z));
     };
     if (is('wind')) {
-      on(0, vary(22, 4), () => this.blow(-20, true));
+      if (mild !== 'wind') on(0, vary(22, 4), () => this.blow(-20, true));
       on(1, vary(16, 6), () => this.blow(-20, true));
     } else {
       if (!is('burst')) wind(0, vary(26, 6), vary(30, 90));
       if (!is('burst') && !is('broken')) wind(0, vary(62, 8), vary(-70, 90));
     }
-    if (is('broken')) {
+    if (mild === 'broken') {
+      this.soaked = 0.26;
+      crack(0, vary(80, 4), vary(-60, 15));
+      crack(1, vary(22, 3), vary(45, 15));
+      crack(1, vary(60, 3), vary(-30, 15));
+      crack(2, vary(30, 3), vary(-75, 15));
+    } else if (is('broken')) {
       // Soft hills: the springs run all through the second month, and a dam that bursts sweeps far.
-      this.soaked = true;
+      this.soaked = 0.36;
       sim.wave = 34;
       crack(0, vary(45, 4), vary(50, 15));
       crack(0, vary(80, 4), vary(-60, 15));
@@ -104,7 +114,7 @@ export class Season {
     } else slide(1, 9, vary(-42, 14), true);
     if (!is('wind')) wind(1, vary(50, 5), vary(60, 90));
     if (!is('broken')) slide(1, 62, vary(66, 12));
-    if (is('fire')) for (const [month, at] of [[0, 16], [0, 42], [0, 68], [1, 12], [1, 34], [1, 56], [1, 78]]) on(month, vary(at, 4), () => this.dryStorm());
+    if (is('fire')) for (const [month, at] of by('fire', [[0, 16], [0, 42], [0, 68], [1, 12], [1, 34], [1, 56], [1, 78]], [[0, 45], [1, 14], [1, 56]])) on(month, vary(at, 4), () => this.dryStorm());
     for (const g of this.surges) on(g.month, g.at - 6, () => this.tell('surge'));
   }
 
@@ -277,6 +287,7 @@ export class Season {
     if (!n) return;
     v.homes -= n;
     v[how] += n;
+    v.story[this.month][how] += n;
     this.tell(how, { village: v, n });
   }
 
@@ -340,9 +351,11 @@ export class Season {
       // Rain on the hills comes in surges. Forest up there keeps part of it back.
       if (sim.tick % 60 === 0 || this.hold === undefined) this.hold = (sim.meanGreen(-20, -170, 60) + sim.meanGreen(70, -150, 60) + sim.meanGreen(-90, -110, 60)) / 3;
       this.surge = this.floods.reduce((n, g) => n + g.size * smooth(g.at, g.at + 2.5, this.monthTime) * smooth(g.at + g.length, g.at + g.length - 2.5, this.monthTime), 0);
-      const amount = RULES.hills * ((this.soaked ? 0.36 : 0.18) + this.surge) * (1 - RULES.hold * this.hold);
+      const amount = RULES.hills * ((this.soaked || 0.18) + this.surge) * (1 - RULES.hold * this.hold);
       for (let i = 4; i < 58; i++) sim.runoff[i] += amount * dt;
     }
+    // The big rain of the last month puts out what the cloud could not. So does a cloudburst while it lasts.
+    sim.damp = this.month === 2 ? smooth(0, 12, this.monthTime) : Math.min(1, this.surge);
     sim.wind = this.gust ? (x, z) => this.windAt(x, z) : null;
     sim.step(dt);
     for (const d of [...sim.dams]) if (d.pond > 1.15) this.tell('burst', { x: d.x, z: d.z, pond: sim.open(d) });

@@ -166,6 +166,9 @@ void main() {
     col = mix(col, s.rgb, s.a);
   }
 
+  // Evening is an indigo wash over all but the lamps.
+  col *= mix(vec3(1.0), pig(0.40, 0.44, 0.66), uDusk * (1.0 - smoothstep(0.50, 0.62, min(col.r, col.g) - col.b)));
+
   // Pigment laid on burnished paper.
   float wash = texture2D(uNoise, vUv * vec2(1.7, 1.0)).r;
   float grain = texture2D(uNoise, vUv * vec2(8.9, 5.0)).a;

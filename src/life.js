@@ -616,7 +616,9 @@ export function makeVillages(field) {
     attribute float aLeaf;
     varying vec3 vP, vN;
     varying vec4 vC;
+    varying float vLamp;
     void main() {
+      vLamp = lamp(aRnd.z) * (1.0 - step(0.5, aFate.x));
       float washed = step(1.5, aFate.x) * step(aFate.x, 2.5) * aFate.y;
       float burnt = step(2.5, aFate.x) * aFate.y;
       vec3 p = position * aRnd.x;
@@ -637,13 +639,14 @@ export function makeVillages(field) {
     /* glsl */ `
     varying vec3 vP, vN;
     varying vec4 vC;
+    varying float vLamp;
     void main() {
       vec3 N = normalize(vN);
       if (uPaint > 0.5) {
         float lit = step(0.0, dot(N, uSun));
         vec3 c = vC.y < 0.4 ? pig(0.97, 0.93, 0.84) : vC.y < 0.7 ? pig(0.55, 0.70, 0.74) : pig(0.93, 0.66, 0.56);
         if (vC.x > 0.75) c = mix(pig(0.80, 0.25, 0.14), pig(0.60, 0.13, 0.12), 0.8 * smoothstep(0.30, 0.42, abs(fract(vP.y * 2.4) - 0.5)));
-        else if (vC.x > 0.25) c = pig(0.22, 0.12, 0.12);
+        else if (vC.x > 0.25) c = mix(pig(0.22, 0.12, 0.12), pig(1.0, 0.94, 0.45), vLamp);
         c *= mix(0.80, 1.0, lit);
         if (vC.w > 0.5) c = mix(vec3(dot(c, vec3(0.33))), pig(0.58, 0.54, 0.52), 0.6) * 0.75;
         if (vC.w > 2.5) c = pig(0.18, 0.14, 0.14);
@@ -660,6 +663,7 @@ export function makeVillages(field) {
       alb *= mix(1.0, 0.7, texture2D(uState, vP.xz / S + 0.5).r);
       float shade = stormShade(vP);
       vec3 col = alb * (sunColor() * sat(dot(N, uSun)) * shade + ambient(N) * (0.5 + 0.5 * shade) + flashLight(vP));
+      col += vLamp * (vC.x > 0.25 && vC.x < 0.75 ? vec3(3.4, 1.7, 0.5) : wall * vec3(0.42, 0.19, 0.06) * (1.0 - step(0.75, vC.x)));
       gl_FragColor = vec4(haze(col, vP), 1.0);
     }`,
   ));
@@ -705,6 +709,52 @@ export function makeVillages(field) {
     }`,
     { transparent: true, depthWrite: false },
   ), 4);
+
+  // Evening: a lamp at every door behind which somebody lives, and the light it throws on the ground.
+  const lamps = new THREE.Group();
+  const flat = new THREE.BufferGeometry();
+  flat.setAttribute('position', new THREE.Float32BufferAttribute([0, 1].flatMap((up) => [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].flatMap(([x, y]) => [x, y, up])), 3));
+  const glow = instanced(flat, spots);
+  glow.setAttribute('aFate', fate);
+  add(lamps, glow, material(
+    /* glsl */ `
+    attribute vec4 aPos, aRnd;
+    attribute vec2 aFate;
+    varying vec3 vQ;
+    varying float vA;
+    void main() {
+      float c = cos(aPos.w), s = sin(aPos.w);
+      vec2 door = mat2(c, s, -s, c) * vec2(2.3, 0.4) * aRnd.x;
+      vec3 at = aPos.xyz + vec3(door.x, 0.0, door.y);
+      vA = lamp(aRnd.z) * (1.0 - step(0.5, aFate.x)) * (0.92 + 0.08 * sin(uTime * (5.0 + aRnd.y * 3.0) + aRnd.y * 40.0));
+      vQ = position;
+      vec4 v;
+      if (position.z > 0.5) {
+        v = viewMatrix * vec4(at + vec3(0.0, 1.3, 0.0), 1.0);
+        v.xy += position.xy * mix(3.6, 2.7, uPaint);
+        v.z += 2.0; // in front of its own wall
+      } else v = viewMatrix * vec4(at + vec3(position.x * 6.5, 0.35, position.y * 6.5), 1.0);
+      gl_Position = projectionMatrix * v;
+    }`,
+    /* glsl */ `
+    varying vec3 vQ;
+    varying float vA;
+    void main() {
+      float r = length(vQ.xy);
+      if (r > 1.0 || vA < 0.01) discard;
+      if (uPaint > 0.5) {
+        // A round flame in two flat yellows.
+        if (vQ.z < 0.5) discard;
+        gl_FragColor = vec4(mix(pig(1.0, 0.86, 0.22), pig(1.0, 0.98, 0.62), cut(0.42 - r)), cut(0.8 - r) * vA);
+        return;
+      }
+      float fall = (1.0 - r) * (1.0 - r);
+      gl_FragColor = vQ.z > 0.5 ? vec4(vec3(3.2, 1.65, 0.55), (fall * 0.55 + smoothstep(0.16, 0.02, r) * 0.45) * vA) : vec4(vec3(0.95, 0.46, 0.14), fall * 0.62 * vA);
+    }`,
+    { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 },
+  ), 6);
+  lamps.visible = false;
+  group.add(lamps);
 
   // Two people for each home. They dance in good rain and run to higher ground in a flood.
   const crowd = { pos: [], rnd: [], count: 0 };
@@ -772,11 +822,13 @@ export function makeVillages(field) {
   const start = new Float32Array(spots.count * 2); // houses that already stood empty when the year began
   const order = (village, k) => village * HOMES + ((k * 5) % HOMES);
   group.userData = {
-    // Shows every home as it was at the start, while a picture is taken.
-    whole(yes) {
+    lamps,
+    // Shows every home as it was at the start of the year, or of all years, while a picture is taken.
+    whole(yes, all) {
       if (yes) {
         this.kept = fate.array.slice();
-        fate.array.set(start);
+        if (all) fate.array.fill(0);
+        else fate.array.set(start);
       } else fate.array.set(this.kept);
       fate.needsUpdate = true;
     },

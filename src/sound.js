@@ -196,6 +196,16 @@ export class Sound {
     for (const h of [this.wind, this.rainLow, this.rainHigh, this.sea]) h.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
   }
 
+  // A few last notes for the evening of the fifth year. They end by themselves.
+  evening() {
+    if (!this.ctx) return;
+    let at = this.ctx.currentTime + 2.5;
+    for (const [step, length] of [[4, 1.6], [3, 1.2], [4, 2.2], [2, 1.4], [1, 1.4], [2, 2.4], [0, 3.6]]) {
+      this.note(MEGH[step] - 12, at, length, 0.06);
+      at += length * 0.92;
+    }
+  }
+
   update({ rain, speed, green, drinking, gust = 0, hills = 0 }) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;

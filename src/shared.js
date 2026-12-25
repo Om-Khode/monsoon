@@ -17,6 +17,8 @@ export const shared = {
   uFlashPos: { value: new THREE.Vector3() },
   uGloom: { value: 0 }, // how dark the sky is
   uDrink: { value: 0 },
+  uDusk: { value: 0 }, // evening, at the end of the fifth year
+  uLamps: { value: 0 }, // how many of the lamps are lit
   uVill: { value: VILLAGES.map((v) => new THREE.Vector4(v.x, v.z, 0, 0.3)) }, // x, z, ground, water in the tank
   uTurn: { value: new THREE.Vector3(...VILLAGES.map((v) => v.turn)) },
   uState: { value: null },
@@ -25,7 +27,7 @@ export const shared = {
 };
 
 export const common = /* glsl */ `
-uniform float uTime, uGreen, uStormR, uRain, uWater, uFlash, uGloom, uDrink;
+uniform float uTime, uGreen, uStormR, uRain, uWater, uFlash, uGloom, uDrink, uDusk, uLamps;
 // The two looks are compiled apart, so that neither carries the weight of the other.
 #ifdef PAINTED
 #define uPaint 1.0
@@ -41,9 +43,10 @@ const float S = 640.0;
 
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 
-vec3 sunColor() { return mix(vec3(2.75, 1.86, 1.13), vec3(3.2, 2.7, 2.05), uGreen) * (1.0 - 0.68 * uGloom); }
-vec3 horizonColor() { return mix(mix(vec3(0.60, 0.345, 0.175), vec3(0.33, 0.45, 0.49), uGreen), vec3(0.185, 0.225, 0.245), uGloom * 0.9); }
-vec3 zenithColor() { return mix(mix(vec3(0.135, 0.165, 0.195), vec3(0.035, 0.105, 0.21), uGreen), vec3(0.050, 0.064, 0.078), uGloom * 0.9); }
+// In the evening the sun of the day serves as the moon.
+vec3 sunColor() { return mix(mix(vec3(2.75, 1.86, 1.13), vec3(3.2, 2.7, 2.05), uGreen) * (1.0 - 0.68 * uGloom), vec3(0.32, 0.42, 0.64), uDusk); }
+vec3 horizonColor() { return mix(mix(mix(vec3(0.60, 0.345, 0.175), vec3(0.33, 0.45, 0.49), uGreen), vec3(0.185, 0.225, 0.245), uGloom * 0.9), vec3(0.058, 0.078, 0.122), uDusk); }
+vec3 zenithColor() { return mix(mix(mix(vec3(0.135, 0.165, 0.195), vec3(0.035, 0.105, 0.21), uGreen), vec3(0.050, 0.064, 0.078), uGloom * 0.9), vec3(0.014, 0.026, 0.066), uDusk); }
 
 vec3 skyBase(vec3 d) {
   vec3 c = mix(horizonColor(), zenithColor(), 1.0 - exp(-max(d.y, 0.0) * 3.0));
@@ -53,7 +56,7 @@ vec3 skyBase(vec3 d) {
 
 vec3 ambient(vec3 n) {
   vec3 up = mix(horizonColor(), zenithColor(), 0.5) * 1.25;
-  vec3 down = mix(vec3(0.30, 0.17, 0.09), vec3(0.09, 0.13, 0.06), uGreen);
+  vec3 down = mix(vec3(0.30, 0.17, 0.09), vec3(0.09, 0.13, 0.06), uGreen) * (1.0 - 0.85 * uDusk);
   return mix(down, up, n.y * 0.5 + 0.5);
 }
 
@@ -79,6 +82,12 @@ float stormShade(vec3 p) {
   vec2 q = p.xz + uSun.xz / uSun.y * (uStorm.y - p.y);
   return 1.0 - 0.74 * smoothstep(1.2, 0.4, length(q - uStorm.xz) / uStormR);
 }
+
+// For colours that do not come from the light: water and foam.
+float night() { return 1.0 - 0.86 * uDusk; }
+
+// One lamp after another, each at its own moment.
+float lamp(float moment) { return smoothstep(moment, moment + 0.06, uLamps * 1.06); }
 
 vec3 flashLight(vec3 p) {
   vec3 v = p - uFlashPos;

@@ -373,7 +373,7 @@ export function makeSea() {
       vec3 deep = mix(vec3(0.010, 0.070, 0.085), vec3(0.008, 0.075, 0.105), uGreen);
       vec3 shallow = mix(vec3(0.17, 0.36, 0.29), vec3(0.09, 0.40, 0.36), uGreen);
       float shade = stormShade(vP);
-      vec3 body = mix(shallow, deep, 1.0 - exp(-depth * 0.24)) * (0.45 + 0.75 * shade);
+      vec3 body = mix(shallow, deep, 1.0 - exp(-depth * 0.24)) * (0.45 + 0.75 * shade) * night();
       vec3 sky = stormMirror(vP, R, skyBase(R));
       vec3 col = mix(body, sky, fres);
       col += sunColor() * pow(sat(dot(R, uSun)), 260.0) * 0.8 * shade;
@@ -381,7 +381,7 @@ export function makeSea() {
       float lap = sin(depth * 2.6 - uTime * 1.1 + n * 7.0) * 0.5 + 0.5;
       float foam = smoothstep(2.6, 0.1, depth) * smoothstep(0.55, 0.95, lap * 0.7 + n * 0.55);
       foam = max(foam, smoothstep(0.5, 0.0, depth + (n - 0.5) * 0.8) * 0.85);
-      col = mix(col, vec3(0.92, 0.9, 0.85) * (0.4 + 0.6 * shade), foam * 0.8);
+      col = mix(col, vec3(0.92, 0.9, 0.85) * (0.4 + 0.6 * shade) * night(), foam * 0.8);
       col += flashLight(vP) * 0.05;
       gl_FragColor = vec4(haze(col, vP), sat(max(depth * 1.1 + 0.05, foam)));
     }`,
@@ -462,12 +462,12 @@ export function makeRiver(points) {
       float fres = 0.03 + 0.97 * pow(1.0 - sat(dot(N, V)), 5.0);
       float shade = stormShade(vP);
       float bed = vP.y - texture2D(uLand, vP.xz / W + 0.5).r;
-      vec3 body = mix(vec3(0.23, 0.17, 0.09), vec3(0.03, 0.13, 0.12), sat(uGreen * 1.4)) * (0.5 + 0.7 * shade);
+      vec3 body = mix(vec3(0.23, 0.17, 0.09), vec3(0.03, 0.13, 0.12), sat(uGreen * 1.4)) * (0.5 + 0.7 * shade) * night();
       vec3 col = mix(body, stormMirror(vP, R, skyBase(R)), fres * 0.9 + 0.06);
       col += sunColor() * pow(sat(dot(R, uSun)), 160.0) * 1.4 * shade;
       float streak = texture2D(uNoise, q * vec2(0.05, 0.012)).r;
       float foam = smoothstep(0.62, 0.8, streak) * 0.35 + smoothstep(0.55, 0.0, bed) * 0.4;
-      col = mix(col, vec3(0.85) * (0.4 + 0.6 * shade), foam);
+      col = mix(col, vec3(0.85) * (0.4 + 0.6 * shade) * night(), foam);
       gl_FragColor = vec4(haze(col, vP), smoothstep(0.03, 0.28, f + (texture2D(uNoise, vP.xz * 0.05).r - 0.5) * 0.12) * sat(bed * 2.0) * vEnd);
     }`,
     { transparent: true, uniforms: { uFlow: { value: tex } }, side: THREE.DoubleSide },
@@ -528,10 +528,11 @@ export function makeTanks() {
       float fres = 0.03 + 0.97 * pow(1.0 - sat(dot(N, V)), 5.0);
       float shade = stormShade(vP);
       float mud = smoothstep(0.95, 1.1, vQ.y);
-      vec3 body = mix(vec3(0.035, 0.135, 0.125), vec3(0.24, 0.155, 0.080), mud) * (0.5 + 0.7 * shade) * (1.0 - 0.45 * uGloom);
+      vec3 body = mix(vec3(0.035, 0.135, 0.125), vec3(0.24, 0.155, 0.080), mud) * (0.5 + 0.7 * shade) * (1.0 - 0.45 * uGloom) * night();
       vec3 col = mix(body, stormMirror(vP, R, skyBase(R)), fres * 0.9 + 0.05);
       col += sunColor() * pow(sat(dot(R, uSun)), 160.0) * shade;
-      col = mix(col, vec3(0.8, 0.76, 0.68) * (0.4 + 0.6 * shade) * (1.0 - 0.5 * uGloom), smoothstep(0.25, 0.0, bed) * 0.45);
+      col = mix(col, vec3(0.8, 0.76, 0.68) * (0.4 + 0.6 * shade) * (1.0 - 0.5 * uGloom) * night(), smoothstep(0.25, 0.0, bed) * 0.45);
+      col += vec3(0.42, 0.20, 0.06) * uLamps * smoothstep(0.2, 1.0, N.x * 2.0 + 0.5) * 0.22; // the lamps in the water
       gl_FragColor = vec4(haze(col, vP), sat(bed * 4.0) * smoothstep(43.0, 34.0, vQ.x) * 0.94);
     }`,
     { transparent: true },
@@ -591,7 +592,14 @@ export function makeSky() {
         float n = texture2D(uNoise, q * 0.11 + drift).r * 0.62 + texture2D(uNoise, q * 0.31 - drift).r * 0.28 + texture2D(uNoise, q * 0.9).a * 0.10;
         float c = smoothstep(0.52 - 0.05 * uGreen, 0.80, n) * smoothstep(0.02, 0.22, d.y);
         vec3 lit = mix(horizonColor() * 1.15, vec3(0.95, 0.93, 0.90), 0.32 + 0.2 * uGreen) + sunColor() * pow(s, 7.0) * 0.28;
-        col = mix(col, lit, c * mix(0.45, 0.72, uGreen));
+        col = mix(col, lit * (1.0 - 0.9 * uDusk), c * mix(0.45, 0.72, uGreen));
+        if (uDusk > 0.0) {
+          vec2 sky = vec2(atan(d.x, -d.z) * 60.0, d.y * 75.0);
+          vec2 cell = floor(sky);
+          float h = hash(cell);
+          float star = step(0.93, h) * smoothstep(0.16, 0.02, length(fract(sky) - 0.3 - 0.4 * vec2(hash(cell + 5.0), hash(cell + 9.0))));
+          col += vec3(0.8, 0.85, 1.0) * star * uDusk * uDusk * (0.3 + 14.0 * (h - 0.93)) * smoothstep(0.08, 0.3, d.y) * (1.0 - c);
+        }
       }
       // Two faint ranges of hills behind the valley.
       float a = atan(d.x, -d.z);
@@ -599,7 +607,9 @@ export function makeSky() {
       float above = step(0.0, d.y) * smoothstep(0.0, 0.1, north); // no hills below the horizon, nor over the sea
       float r1 = (0.055 + 0.13 * texture2D(uNoise, vec2(a * 0.16, 0.13)).r) * north;
       float r2 = (0.015 + 0.13 * texture2D(uNoise, vec2(a * 0.21 + 0.4, 0.71)).r) * north;
-      vec3 far = mix(vec3(0.42, 0.30, 0.25), vec3(0.20, 0.33, 0.37), uGreen);
+      vec3 far = mix(mix(vec3(0.42, 0.30, 0.25), vec3(0.20, 0.33, 0.37), uGreen), vec3(0.030, 0.042, 0.070), uDusk);
+      // The last red of the day, low in the west.
+      col += vec3(0.30, 0.105, 0.045) * uDusk * exp(-max(d.y, 0.0) * 9.0) * smoothstep(0.1, 0.95, -d.x);
       col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.28), above * smoothstep(r1 + 0.003, r1 - 0.003, d.y));
       col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.5), above * smoothstep(r2 + 0.003, r2 - 0.003, d.y));
       gl_FragColor = vec4(col, 1.0);

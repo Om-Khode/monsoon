@@ -5,7 +5,7 @@ const steer = (storm, gx, gz, stop = 7) => {
   const want = Math.atan2(gx - storm.x, -(gz - storm.z));
   const diff = Math.atan2(Math.sin(want - storm.yaw), Math.cos(want - storm.yaw));
   const far = Math.hypot(gx - storm.x, gz - storm.z);
-  return { far, turn: far < stop ? 0 : clamp(diff * 2, -1, 1), thrust: far < stop ? 0 : Math.abs(diff) > 1.2 ? 0.15 : clamp(far / 26, 0.25, 1) };
+  return { far, turn: far < stop ? 0 : clamp(diff * 2, -1, 1), thrust: far < stop ? 0 : Math.abs(diff) > (far < 60 ? 0.5 : 1.2) ? 0.15 : clamp(far / 26, 0.25, 1) }; // slow near a place that is not ahead, or it would circle it
 };
 
 export class Careful {
@@ -152,7 +152,9 @@ export class Wise extends Careful {
       const g = go(crack.x, crack.z);
       return { ...g, rain: g.far < 24 };
     }
-    if (blaze && (blaze.far < 30 || (blaze.far < 60 && !lived.some((v) => v.tank < 0.28)))) {
+    // Water for people first, unless the fire is at their doors.
+    const least = Math.min(...lived.map((v) => v.tank));
+    if (blaze && least > (blaze.far < 24 ? 0.14 : 0.28) && blaze.far < 60) {
       if (storm.water < 0.05) this.refill = true;
       if (storm.water > 0.5) this.refill = false;
       if (this.refill) return drink();

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { buildHeightfield, buildRiver, SN, VILLAGES, clamp } from './world.js';
 import { HOMES } from './season.js';
-import { KINDS, newValley, begin, turn, pack, unpack } from './valley.js';
+import { KINDS, YEARS, troubleOf, newValley, begin, remember, turn, pack, unpack } from './valley.js';
+import { dayNumber, dayValley, dateName, result, keep, recall, tell } from './day.js';
 import * as robots from './robot.js';
 import { shared, sun } from './shared.js';
 import { makeTextures } from './textures.js';
@@ -43,13 +44,24 @@ const store = {
   },
 };
 let valley = unpack(store.get('monsoon-valley')) || newValley();
-let best = Number(store.get('monsoon-best')) || 0; // the most years one valley was kept alive
-// For checking: ?year=4&kind=fire+wind goes straight to such a year.
+let best = Number(store.get('monsoon-lights')) || 0; // the most homes that saw the end of the fifth year
+store.set('monsoon-best', null); // counted years, before a valley had an end
+// For checking: ?year=4&kind=fire+wind goes straight to such a year, ?day=3 to the valley of the third day.
 let forced = null;
-const trial = query.has('year') || query.has('kind') || query.has('auto'); // never touches what is kept
+const trial = ['year', 'kind', 'day', 'auto'].some((k) => query.has(k)); // never touches what is kept
 if (query.has('year') || query.has('kind')) {
   valley = { ...newValley(Number(query.get('seed')) || 1), year: Number(query.get('year')) || 2 };
-  forced = query.has('kind') ? query.get('kind').split(/[ +]/).filter((k) => KINDS[k]) : null;
+  forced = query.has('kind') ? { ...troubleOf(valley.seed, valley.year), kinds: query.get('kind').split(/[ +]/).filter((k) => KINDS[k]) } : null;
+}
+// Two ways to play: the five years of a valley, or the valley of the day.
+let game = 'years';
+const todayNumber = () => Number(query.get('day')) || dayNumber();
+let day = todayNumber();
+let kept = recall(trial ? null : store.get('monsoon-day'), day);
+function lookAtTheDate() {
+  if (day === todayNumber()) return;
+  day = todayNumber();
+  kept = recall(null, day);
 }
 
 const stateTexture = new THREE.DataTexture(new Uint8Array(SN * SN * 4), SN, SN);
@@ -116,6 +128,7 @@ function toggleLook() {
   store.set('monsoon-look', painted ? 'painted' : 'real');
   if (mode === 'paused') view.render();
   if (mode === 'end') endPictures();
+  else if (mode === 'title') view.render();
 }
 
 // ---------- input ----------
@@ -201,7 +214,15 @@ const aim = new THREE.Vector3();
 let camYaw = 0;
 let blend = 0; // 0 title view, 1 behind the storm
 let shake = 0;
+let evening = false; // the last picture: the whole valley, with a lamp for each home
 function moveCamera(dt, time) {
+  if (evening) {
+    const high = hud.w < hud.h; // a phone held upright sees less to the sides, and has the words below
+    const sway = calmLight ? 0 : Math.sin(time * 0.06) * 14;
+    camera.position.set((high ? 34 : 92) + sway * (high ? 0.5 : 1), high ? 140 : 80, high ? 320 : 226);
+    camera.lookAt(high ? 4 : -44, high ? -152 : 2, high ? 40 : 10);
+    return;
+  }
   camYaw += Math.atan2(Math.sin(storm.yaw - camYaw), Math.cos(storm.yaw - camYaw)) * Math.min(1, dt * 2.6);
   const fx = Math.sin(camYaw);
   const fz = -Math.cos(camYaw);
@@ -225,15 +246,17 @@ function moveCamera(dt, time) {
 }
 
 // ---------- pictures for the end ----------
-function photograph(target) {
+function photograph(target, dusk = 0) {
   const p = camera.position.clone();
   const q = camera.quaternion.clone();
   view.stale = true;
   camera.position.set(34, 104, 262);
   camera.lookAt(-4, 6, 20);
-  const keep = ['uRain', 'uFlash', 'uStormR', 'uGloom', 'uDrink'].map((k) => [k, shared[k].value]);
+  const keep = ['uRain', 'uFlash', 'uStormR', 'uGloom', 'uDrink', 'uDusk', 'uLamps'].map((k) => [k, shared[k].value]);
   for (const [k] of keep) shared[k].value = 0;
   shared.uStormR.value = 0.001; // no cloud shadow
+  shared.uDusk.value = shared.uLamps.value = dusk;
+  const cloud = cloudUniforms.uShow.value;
   cloudUniforms.uShow.value = 0;
   grass.material.uniforms.uCentre.value.set(6, 120);
   view.render();
@@ -241,7 +264,7 @@ function photograph(target) {
   const c = view.renderer.domElement;
   const s = Math.max(w / c.width, h / c.height);
   target.getContext('2d').drawImage(c, (w - c.width * s) / 2, (h - c.height * s) / 2, c.width * s, c.height * s);
-  cloudUniforms.uShow.value = 1;
+  cloudUniforms.uShow.value = cloud;
   for (const [k, v] of keep) shared[k].value = v;
   camera.position.copy(p);
   camera.quaternion.copy(q);
@@ -255,14 +278,18 @@ let flash = 0;
 let gloom = 0;
 
 function newYear() {
-  ({ sim, storm, season } = begin(field, valley, forced || undefined));
+  const place = game === 'day' ? dayValley(day) : valley;
+  ({ sim, storm, season } = begin(field, place, (game === 'years' && forced) || undefined));
+  evening = villages.userData.lamps.visible = false;
+  shared.uDusk.value = shared.uLamps.value = 0;
+  cloudUniforms.uShow.value = 1;
   robot = new (robots[query.get('bot')] || robots.Careful)(season);
   stateTexture.image.data = sim.pixels;
   flash = gloom = 0;
   tone = clamp(sim.cover * 0.7);
   shared.uGreen.value = tone;
   shared.uGloom.value = shared.uFlash.value = 0;
-  villages.userData.reset(valley.homes);
+  villages.userData.reset(place.homes);
   cracks.userData.reset();
   front.userData.reset();
   slides.userData.reset();
@@ -270,7 +297,7 @@ function newYear() {
   flames.userData.update(sim);
   shower.visible = hills.visible = bolt.visible = false;
   villages.userData.update(0, season.villages);
-  hud.reset(season);
+  hud.reset(season, game === 'day');
   pushState();
 }
 function pushState() {
@@ -294,7 +321,7 @@ function dryPicture() {
   shared.uGreen.value = first.tone;
   pushState();
   shared.uVill.value.forEach((v, i) => (v.w = first.tanks[i]));
-  villages.userData.whole(true);
+  villages.userData.whole(true, first.all);
   photograph(c);
   villages.userData.whole(false);
   passing.forEach((o) => (o.visible = true));
@@ -303,20 +330,29 @@ function dryPicture() {
   pushState();
   return c;
 }
+// What the first of the two pictures at the end needs. all: before the first year, when nobody had left yet.
+const beginning = (sim, season, tone, all = false) => ({
+  land: { green: sim.green.slice(), wet: sim.wet.slice(), ash: sim.ash.slice(), fire: new Map(), river: sim.river.slice() },
+  tanks: season.villages.map((v) => v.tank),
+  tone,
+  all,
+});
+const keepDay = () => trial || store.set('monsoon-day', keep(kept));
 function play() {
   sound.start();
-  first = {
-    land: { green: sim.green.slice(), wet: sim.wet.slice(), ash: sim.ash.slice(), fire: new Map(), river: sim.river.slice() },
-    tanks: season.villages.map((v) => v.tank),
-    tone,
-  };
+  first = beginning(sim, season, tone);
   dry.forEach((c) => (c.taken = false));
   dryPicture();
+  if (game === 'day') {
+    kept.starts++;
+    keepDay();
+  }
   mode = 'play';
   screen('play');
   $('start').blur();
   hud.chapter(0, season);
   $('finish').textContent = season.year === 1 ? 'Start this year again' : FRESH;
+  $('finish').hidden = game === 'day';
 }
 function togglePause() {
   if (mode === 'play') {
@@ -344,26 +380,39 @@ function finish() {
   touch.rain = null;
   letGo();
   storm.raining = storm.drinking = 0;
-  const past = valley;
-  valley = turn(past, season);
-  forced = null;
-  const lasted = season.homes ? season.year : season.year - 1;
-  best = Math.max(best, lasted);
-  if (!trial) {
-    store.set('monsoon-valley', season.homes ? pack(valley) : null);
-    store.set('monsoon-best', String(best));
+  if (game === 'day') {
+    kept.result = result(day, season, kept.starts);
+    keepDay();
+    hud.accountDay(kept.result, canSend);
+  } else {
+    const past = remember(valley, season);
+    const last = season.homes > 0 && season.year === YEARS;
+    valley = turn(valley, season);
+    forced = null;
+    if (!trial) store.set('monsoon-valley', season.homes && !last ? pack(valley) : null);
+    if (last) {
+      hud.accountLast(season, past, best);
+      best = Math.max(best, season.homes);
+      if (!trial) store.set('monsoon-lights', String(best));
+      evening = true;
+      sound.evening();
+      const old = begin(field, newValley(1));
+      first = beginning(old.sim, old.season, 0, true);
+      dry.forEach((c) => (c.taken = false));
+    } else hud.account(season, valley);
   }
-  if (season.homes > 25) sim.flourish();
+  if (season.homes > 25 || evening) sim.flourish();
   pushState();
   shared.uGreen.value = clamp(0.35 + sim.cover);
+  villages.userData.lamps.visible = evening;
+  if (evening) cloudUniforms.uShow.value = 0;
   endPictures();
-  hud.account(season, valley, { lasted, best });
   slide(50);
   screen('end');
 }
 function endPictures() {
   $('before').getContext('2d').drawImage(dryPicture(), 0, 0);
-  photograph($('after'));
+  photograph($('after'), evening ? 1 : 0);
 }
 function slide(v) {
   $('slide').value = v;
@@ -382,7 +431,7 @@ function savePicture() {
   g.font = "46px 'Tiro Devanagari Hindi', serif";
   g.fillText($('endTitle').textContent, 36, 1420);
   g.font = '29px Mukta, sans-serif';
-  g.fillText((season.year > 1 ? `Year ${season.year}.  ` : '') + season.villages.map((v) => `${v.name} ${v.homes} of ${HOMES} homes`).join(',  '), 36, 1480);
+  g.fillText((game === 'day' ? `${dateName(day)}.  ` : season.year > 1 ? `Year ${season.year}.  ` : '') + season.villages.map((v) => `${v.name} ${v.homes} of ${HOMES} homes`).join(',  '), 36, 1480);
   g.textAlign = 'right';
   g.font = "40px 'Tiro Devanagari Hindi', serif";
   g.fillText('मानसून', 1164, 1420);
@@ -392,6 +441,7 @@ function savePicture() {
   a.click();
 }
 const FRESH = 'Start a new valley';
+const canSend = PHONE && !!navigator.share;
 // Giving up a valley cannot be undone, so it takes two presses.
 function twice(button, act) {
   let armed = false;
@@ -414,14 +464,76 @@ function abandon() {
   valley = newValley();
   if (!trial) store.set('monsoon-valley', null);
 }
-$('start').textContent = valley.year > 1 ? `Continue with year ${valley.year}` : 'Begin the year';
-$('fresh').hidden = valley.year === 1;
-$('fresh').textContent = FRESH;
+// The first page: what each of the two buttons will do.
+function label(id, name, more) {
+  $(id).firstElementChild.textContent = name;
+  $(id).lastElementChild.textContent = more;
+}
+const names = (kinds) => kinds.map((k) => KINDS[k].name).join(' and ');
+function firstPage() {
+  lookAtTheDate();
+  if (valley.year > 1) label('start', valley.year === YEARS ? 'Begin the last year' : `Continue with year ${valley.year}`, names((forced || troubleOf(valley.seed, valley.year)).kinds));
+  else label('start', 'Begin five years', 'The first is for learning');
+  if (kept.result) label('today', `Today: ${kept.result.homes} homes kept`, 'See your result');
+  else label('today', 'Today’s valley', kept.starts ? 'Started, not finished' : 'One try, same for everyone');
+  $('fresh').hidden = valley.year === 1;
+  $('fresh').textContent = FRESH;
+}
+function goHome() {
+  sound.pause(false);
+  sound.hush();
+  mode = 'title';
+  game = 'years';
+  blend = 0;
+  newYear();
+  firstPage();
+  screen('title');
+  document.activeElement?.blur();
+}
+// The result of the day, for a page where that valley is not in memory any more.
+function showDay() {
+  hud.accountDay(kept.result, canSend);
+  document.body.dataset.end = 'kept';
+  screen('end');
+}
+async function send() {
+  const text = tell(kept.result);
+  const button = $('send');
+  const was = canSend ? 'Send result' : 'Copy result';
+  const say = (words) => {
+    button.textContent = words;
+    setTimeout(() => (button.textContent = was), 2200);
+  };
+  if (canSend) {
+    try {
+      return await navigator.share({ text });
+    } catch (e) {
+      if (e.name === 'AbortError') return; // changed their mind
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    say('Copied');
+  } catch {
+    getSelection().selectAllChildren($('share'));
+    say('Copy the marked text');
+  }
+}
+$('today').onclick = () => {
+  lookAtTheDate();
+  if (kept.result) return showDay();
+  game = 'day';
+  newYear();
+  play();
+};
+$('send').onclick = send;
+for (const b of document.querySelectorAll('.home')) b.onclick = goHome;
 twice($('fresh'), () => {
   abandon();
   newYear();
   play();
 });
+firstPage();
 $('start').onclick = play;
 $('pause').onclick = togglePause;
 $('resume').onclick = togglePause;
@@ -449,7 +561,10 @@ $('again').onclick = () => {
   newYear();
   play();
 };
-document.addEventListener('visibilitychange', () => document.hidden && mode === 'play' && togglePause());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mode === 'play') togglePause();
+  if (!document.hidden && document.body.dataset.screen === 'title') firstPage(); // it may be another day by now
+});
 
 function react(e) {
   hud.tell(e, season);
@@ -525,6 +640,11 @@ function loop(now) {
   shared.uStormR.value = storm.radius;
   shared.uRain.value = storm.raining;
   shared.uDrink.value = storm.drinking;
+  if (evening) {
+    shared.uStormR.value = 0.001;
+    shared.uDusk.value = clamp(shared.uDusk.value + dt / (calmLight ? 0.1 : 6));
+    if (shared.uDusk.value > 0.6) shared.uLamps.value = clamp(shared.uLamps.value + dt / (calmLight ? 0.1 : 8));
+  }
   shared.uWater.value = storm.water;
   shared.uFlash.value = flash < 0.004 ? 0 : flash;
   cloudUniforms.uGroundY.value = floor - 3;
@@ -538,7 +658,8 @@ function loop(now) {
   hills.userData.update(pouring ? 0.35 + 0.65 * Math.min(1, season.surge) : soaked ? 0.5 : 0, dt);
   moveCamera(dt, time);
   const ahead = 38;
-  grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
+  if (evening) grass.material.uniforms.uCentre.value.set(40, 150);
+  else grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
   dust.material.uniforms.uCentre.value.copy(grass.material.uniforms.uCentre.value);
   if (mode === 'play' && graphics === 'auto') view.adapt(ms); // before drawing: a change of size wipes the canvas
   view.render();
@@ -573,5 +694,5 @@ if (query.has('fps')) {
     was = frame;
   }, 1000);
 }
-window.monsoon = { view, sound, get sim() { return sim; }, get storm() { return storm; }, get season() { return season; }, get mode() { return mode; } };
+window.monsoon = { view, sound, get sim() { return sim; }, get storm() { return storm; }, get season() { return season; }, get mode() { return mode; }, get valley() { return valley; }, get game() { return game; } };
 requestAnimationFrame(loop);

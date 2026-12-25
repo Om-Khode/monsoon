@@ -24,10 +24,15 @@
       <h1><span lang="hi">मानसून</span><span class="latin">Monsoon</span></h1>
       <div class="foot">
       <p class="pitch">You are this year’s rain. Three villages are waiting. Bring too little and families leave. Bring too much and their homes wash away.</p>
+      <div class="choose">
+      <div class="ways">
+        <button id="start" class="go"><b></b><small></small></button>
+        <button id="today" class="go"><b></b><small></small></button>
+      </div>
       <div class="row">
-        <button id="start" class="go">Begin the year</button>
         <button class="plain look"></button>
         <button id="fresh" class="plain" hidden></button>
+      </div>
       </div>
       <dl class="keys">
         <div><dt>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>to move</dd></div>
@@ -71,6 +76,7 @@
       <button id="resume" class="go">Keep going</button>
       <div class="row">
         <button id="finish" class="plain">Start this year again</button>
+        <button class="plain home">First page</button>
         <button class="plain look"></button>
         <button id="graphics" class="plain"></button>
       </div>
@@ -79,11 +85,15 @@
     <section id="end" class="screen" aria-label="How the year went">
       <div class="account">
         <h2 id="endTitle"></h2>
+        <p id="endLead"></p>
+        <p id="share"></p>
         <ul id="endList"></ul>
         <div id="next" class="kinds" role="status"></div>
         <div class="row">
-          <button id="again" class="go">Begin the next year</button>
+          <button id="send" class="go"></button>
+          <button id="again" class="go"></button>
           <button id="save" class="plain">Save picture</button>
+          <button class="plain home">First page</button>
         </div>
       </div>
       <div class="compare" id="compare">
