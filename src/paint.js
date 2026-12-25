@@ -171,4 +171,5 @@ void main() {
   float grain = texture2D(uNoise, vUv * vec2(8.9, 5.0)).a;
   col *= 0.90 + 0.12 * wash + 0.09 * grain;
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  #include <colorspace_fragment>
 }`;

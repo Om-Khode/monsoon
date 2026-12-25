@@ -1,9 +1,9 @@
 // Everything that grows, lives or drifts in the valley.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rng, riverX, coastZ, noise2, VILLAGES } from './world.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { rng, riverX, coastZ, noise2, clamp, VILLAGES, S, SN } from './world.js';
 import { HOMES } from './season.js';
-import { material } from './shared.js';
+import { material, shared } from './shared.js';
 
 // Adds the attributes used by the plant shader: where a leaf grows from, and whether it is a leaf.
 export function part(geometry, leaf, anchor = [0, 0, 0]) {
@@ -38,7 +38,7 @@ function blob([x, y, z], r, squash, seed, detail = 2) {
 }
 
 // Small sprays of leaves standing off a blob, so that no canopy has a smooth outline.
-function leaves([x, y, z], r, squash, count, seed) {
+function leaves([x, y, z], r, squash, count, seed, big = 1) {
   const rand = rng(seed);
   const verts = [];
   const nor = [];
@@ -50,7 +50,7 @@ function leaves([x, y, z], r, squash, count, seed) {
     const face = n.clone().add(new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(1.9)).normalize();
     const a = new THREE.Vector3().crossVectors(face, new THREE.Vector3(0.3, 1, 0.2)).normalize();
     const b = new THREE.Vector3().crossVectors(face, a);
-    const size = r * (0.36 + 0.2 * rand());
+    const size = r * (0.36 + 0.2 * rand()) * big;
     for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
       verts.push(x + c.x + (a.x * p + b.x * q) * size, y + c.y + (a.y * p + b.y * q) * size, z + c.z + (a.z * p + b.z * q) * size);
       nor.push(n.x, n.y, n.z);
@@ -84,23 +84,48 @@ function broadTree() {
   ]);
 }
 
-function palm() {
+// The same tree for further away, and for very far away.
+const treeAfar = () =>
+  mergeGeometries([
+    leaves([1.7, 4.9, 0.6], 1.95, 0.72, 9, 1, 1.45),
+    leaves([-1.6, 5.0, 0.7], 1.9, 0.75, 9, 5, 1.45),
+    leaves([0.1, 5.9, -0.9], 2.15, 0.75, 10, 9, 1.45),
+    limb([0, -0.6, 0], [0.1, 3.4, 0], 0.42, 0.24, 3),
+    limb([0.1, 2.4, 0], [1.7, 4.6, 0.5], 0.22, 0.07, 3),
+    limb([0.1, 2.5, 0], [-1.5, 4.8, 0.8], 0.22, 0.07, 3),
+    blob([1.7, 4.9, 0.6], 2.05, 0.72, 1, 0),
+    blob([-1.6, 5.0, 0.7], 2.0, 0.75, 5, 0),
+    blob([0.1, 5.9, -0.9], 2.25, 0.75, 9, 0),
+    blob([0.1, 4.7, 1.5], 1.6, 0.7, 14, 0),
+  ]);
+const treeFar = () =>
+  mergeGeometries([
+    limb([0, -0.6, 0], [0.1, 4.4, 0], 0.42, 0.2, 3),
+    blob([1.7, 4.9, 0.6], 2.25, 0.74, 1, 0),
+    blob([-1.6, 5.0, 0.7], 2.2, 0.77, 5, 0),
+    blob([0.1, 5.8, -0.5], 2.45, 0.77, 9, 0),
+  ]);
+
+const treeTiny = () => blob([0.05, 5.0, 0], 3.3, 0.62, 5, 0);
+
+function palm(joints = 5, sides = 5, fronds = 10, bends = 5) {
   const parts = [];
   const pts = [];
-  for (let i = 0; i <= 5; i++) {
-    const t = i / 5;
+  for (let i = 0; i <= joints; i++) {
+    const t = i / joints;
     pts.push([1.5 * t * t, 7.4 * t - 0.5, 0.25 * t]);
   }
-  for (let i = 0; i < 5; i++) parts.push(limb(pts[i], pts[i + 1], 0.23 - i * 0.022, 0.21 - i * 0.022, 5));
-  const top = pts[5];
-  for (let f = 0; f < 10; f++) {
-    const a = (f / 10) * Math.PI * 2 + (f % 2) * 0.2;
+  const thin = 0.11 / joints;
+  for (let i = 0; i < joints; i++) parts.push(limb(pts[i], pts[i + 1], 0.23 - i * thin, 0.21 - i * thin, sides));
+  const top = pts[joints];
+  for (let f = 0; f < fronds; f++) {
+    const a = (f / fronds) * Math.PI * 2 + (f % 2) * 0.2;
     const lift = f % 2 ? 0.95 : 0.45;
     const verts = [];
     const nor = [];
     let prev = null;
-    for (let s = 0; s <= 5; s++) {
-      const t = s / 5;
+    for (let s = 0; s <= bends; s++) {
+      const t = s / bends;
       const out = 3.5 * t;
       const y = top[1] + lift * out * 0.55 - 2.6 * t * t;
       const w = 0.62 * Math.sin(Math.min(1, t * 1.05 + 0.12) * Math.PI) + 0.03;
@@ -122,11 +147,13 @@ function palm() {
   return mergeGeometries(parts);
 }
 
-const bush = () => mergeGeometries([leaves([0, 0.55, 0], 1.05, 0.72, 16, 3), blob([0, 0.55, 0], 1.05, 0.72, 3, 1), blob([0.8, 0.4, 0.4], 0.72, 0.75, 7, 1)]);
+const bush = () => mergeGeometries([leaves([0, 0.55, 0], 1.05, 0.72, 16, 3), blob([0, 0.55, 0], 1.05, 0.72, 3, 1), blob([0.8, 0.4, 0.4], 0.72, 0.75, 7, 0)]);
+const bushAfar = () => mergeGeometries([leaves([0, 0.55, 0], 1.05, 0.72, 6, 3, 1.4), blob([0, 0.55, 0], 1.12, 0.72, 3, 0), blob([0.8, 0.4, 0.4], 0.75, 0.75, 7, 0)]);
+const bushFar = () => blob([0.2, 0.5, 0.1], 1.25, 0.68, 3, 0);
 
 const plantVertex = /* glsl */ `
 attribute vec4 aPos;   // x, y, z, turn
-attribute vec4 aRnd;   // size, how green the ground must be, colour, size while still bare
+attribute vec4 aRnd;   // size, how far it has grown, colour, size while still bare
 attribute vec3 aAnchor;
 attribute float aLeaf;
 attribute vec2 aCard;
@@ -134,8 +161,7 @@ varying vec2 vK;
 varying vec3 vP, vN;
 varying vec3 vC;       // colour, leaf, height in plant
 void main() {
-  float g = groundState(aPos.xz).y;
-  float grow = smoothstep(aRnd.y, aRnd.y + 0.38, g);
+  float grow = aRnd.y;
   grow *= 1.0 + 0.14 * sin(grow * 3.14159);
   vec3 p = mix(aAnchor, position, aLeaf > 0.5 ? grow : 1.0);
   vK = aCard;
@@ -249,6 +275,39 @@ export function add(group, geometry, mat, order = 0) {
 
 const inVillage = (x, z, d = 45) => VILLAGES.some((v) => Math.hypot(x - v.x, z - v.z) < d);
 
+// One kind of plant. Its lists are filled anew as the camera moves: only what is in view and has grown, simpler further away.
+class Stand {
+  constructor(group, spots, shapes, mat, order = 0) {
+    this.spots = spots;
+    this.levels = shapes.map((shape) => {
+      const base = mergeVertices(shape);
+      const g = new THREE.InstancedBufferGeometry();
+      g.index = base.index;
+      for (const k of Object.keys(base.attributes)) g.setAttribute(k, base.attributes[k]);
+      const data = new THREE.InstancedInterleavedBuffer(new Float32Array(spots.count * 8), 8).setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('aPos', new THREE.InterleavedBufferAttribute(data, 4, 0));
+      g.setAttribute('aRnd', new THREE.InterleavedBufferAttribute(data, 4, 4));
+      return { g, data, n: 0, mesh: add(group, g, mat, order) };
+    });
+  }
+
+  begin() {
+    for (const l of this.levels) l.n = 0;
+  }
+
+  end() {
+    for (const l of this.levels) {
+      l.g.instanceCount = l.n;
+      l.mesh.visible = l.n > 0;
+      if (!l.n) continue;
+      l.data.clearUpdateRanges();
+      l.data.addUpdateRange(0, l.n * 8);
+      l.data.needsUpdate = true;
+    }
+  }
+}
+
+const CELL = 40;
 export function makePlants(field, detail = 1) {
   const group = new THREE.Group();
   const forest = (x, z) => noise2(x * 0.017 + 4, z * 0.017) + 0.5 * noise2(x * 0.05, z * 0.05 + 9);
@@ -275,9 +334,11 @@ export function makePlants(field, detail = 1) {
       side: side ?? THREE.FrontSide,
       uniforms: { uLeafA: { value: new THREE.Color(...a) }, uLeafB: { value: new THREE.Color(...b) }, uTall: { value: tall } },
     });
-  add(group, instanced(broadTree(), trees), look([0.045, 0.125, 0.022], [0.17, 0.27, 0.04], 6.6, THREE.DoubleSide));
-  add(group, instanced(palm(), palms), look([0.09, 0.2, 0.035], [0.24, 0.33, 0.06], -7, THREE.DoubleSide));
-  add(group, instanced(bush(), bushes), look([0.07, 0.17, 0.03], [0.24, 0.32, 0.06], 1.2, THREE.DoubleSide));
+  const stands = [
+    new Stand(group, trees, [broadTree(), treeAfar(), treeFar(), treeTiny()], look([0.045, 0.125, 0.022], [0.17, 0.27, 0.04], 6.6, THREE.DoubleSide)),
+    new Stand(group, palms, [palm(), palm(3, 3, 9, 3), palm(2, 3, 7, 2), palm(1, 3, 6, 2)], look([0.09, 0.2, 0.035], [0.24, 0.33, 0.06], -7, THREE.DoubleSide)),
+    new Stand(group, bushes, [bush(), bushAfar(), bushFar(), bushFar()], look([0.07, 0.17, 0.03], [0.24, 0.32, 0.06], 1.2, THREE.DoubleSide)),
+  ];
 
   // Soft shadows on the ground, leaning away from the sun.
   const shadow = material(
@@ -287,7 +348,7 @@ export function makePlants(field, detail = 1) {
     varying float vA;
     varying vec3 vP;
     void main() {
-      float grow = smoothstep(aRnd.y, aRnd.y + 0.38, groundState(aPos.xz).y);
+      float grow = aRnd.y;
       vec2 away = -normalize(uSun.xz);
       vec2 q = position.xy;
       float size = aRnd.x * grow;
@@ -309,7 +370,131 @@ export function makePlants(field, detail = 1) {
     }`,
     { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide },
   );
-  add(group, instanced(new THREE.PlaneGeometry(2, 2, 2, 2), { pos: [...trees.pos, ...palms.pos], rnd: [...trees.rnd, ...palms.rnd], count: trees.count + palms.count }), shadow, 1);
+  const both = { pos: [...trees.pos, ...palms.pos], rnd: [...trees.rnd, ...palms.rnd], count: trees.count + palms.count };
+  const shade = new Stand(group, both, [new THREE.PlaneGeometry(2, 2, 2, 2)], shadow, 1);
+
+  // Where each plant reads its growth from, as the ground shader does.
+  const noise = shared.uNoise.value.image;
+  const smooth = (a, b, v) => {
+    const t = clamp((v - a) / (b - a));
+    return t * t * (3 - 2 * t);
+  };
+  const cells = new Map();
+  stands.forEach(({ spots }, kind) => {
+    spots.pos = Float32Array.from(spots.pos);
+    spots.rnd = Float32Array.from(spots.rnd);
+    spots.outside = new Float32Array(spots.count);
+    spots.noise = new Float32Array(spots.count);
+    spots.cell = new Int32Array(spots.count); // the cell of the rules it stands in, and where in it
+    spots.fu = new Float32Array(spots.count);
+    spots.fv = new Float32Array(spots.count);
+    spots.grown = new Float32Array(spots.count);
+    for (let i = 0; i < spots.count; i++) {
+      const x = spots.pos[i * 4];
+      const y = spots.pos[i * 4 + 1];
+      const z = spots.pos[i * 4 + 2];
+      spots.outside[i] = Math.max(smooth(160, 215, Math.abs(x)), smooth(-210, -265, z));
+      const wrap = (v) => Math.floor((v * 0.007 - Math.floor(v * 0.007)) * noise.width) % noise.width;
+      spots.noise[i] = noise.data[(wrap(z) * noise.width + wrap(x)) * 4] / 255;
+      const u = clamp(((x + S / 2) * SN) / S - 0.5, 0, SN - 1.001);
+      const v = clamp(((z + S / 2) * SN) / S - 0.5, 0, SN - 1.001);
+      spots.cell[i] = Math.floor(v) * SN + Math.floor(u);
+      spots.fu[i] = u % 1;
+      spots.fv[i] = v % 1;
+      const key = Math.floor((x + 400) / CELL) + 100 * Math.floor((z + 400) / CELL);
+      if (!cells.has(key)) cells.set(key, { kinds: [[], [], []], box: new THREE.Box3(), ball: new THREE.Sphere(), far: 0 });
+      const c = cells.get(key);
+      c.kinds[kind].push(i);
+      c.box.expandByPoint(new THREE.Vector3(x, y, z));
+    }
+  });
+  const all = [...cells.values()];
+  for (const c of all) {
+    c.box.getBoundingSphere(c.ball);
+    c.ball.radius += 16; // the height of a tree and its shadow
+  }
+
+  const frustum = new THREE.Frustum();
+  const matrix = new THREE.Matrix4();
+  const seen = [];
+  // near and mid: how far away the plants become simpler. Runs often, so it is written plainly.
+  let turn = 0;
+  group.userData.cull = (camera, green, tone, { near, mid, tiny, bushes: bushFar, shade: shadeFar }, whole) => {
+    const tiny2 = tiny * tiny;
+    const bushes2 = bushFar * bushFar;
+    const shade2 = shadeFar * shadeFar;
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const { x: ex, y: ey, z: ez } = camera.position;
+    seen.length = 0;
+    for (const c of all) {
+      const { center, radius } = c.ball;
+      c.far = center.distanceTo(camera.position);
+      const room = -radius - c.far * 0.11; // the camera turns a little before the next list is made
+      let inside = true;
+      for (let k = 0; k < 4 && inside; k++) inside = frustum.planes[k].distanceToPoint(center) > room;
+      if (inside) seen.push(c);
+    }
+    seen.sort((a, b) => a.far - b.far); // near ones first, so that they hide what is behind them
+    for (const st of stands) st.begin();
+    shade.begin();
+    // Growth is slow, so a quarter of the plants is looked at each time.
+    turn = (turn + 1) & 3;
+    for (const { spots } of stands) {
+      const { rnd, outside, noise: n, cell, fu, fv, grown } = spots;
+      for (let i = whole ? 0 : turn; i < spots.count; i += whole ? 1 : 4) {
+        const k = cell[i];
+        const u = fu[i];
+        const v = fv[i];
+        let g = (green[k] * (1 - u) + green[k + 1] * u) * (1 - v) + (green[k + SN] * (1 - u) + green[k + SN + 1] * u) * v;
+        if (outside[i] > 0 && tone > 0.1) g = Math.max(g, outside[i] * smooth(0.1 + n[i] * 0.5, 1, tone) * 0.95);
+        const t = (g - rnd[i * 4 + 1]) / 0.38;
+        grown[i] = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+      }
+    }
+    const near2 = near * near;
+    const mid2 = mid * mid;
+    const under = shade.levels[0];
+    const dark = under.data.array;
+    for (let kind = 0; kind < 3; kind++) {
+      const { spots, levels } = stands[kind];
+      const { pos, rnd, grown } = spots;
+      const reach = kind === 2 ? bushes2 : 1e9;
+      for (let s = 0; s < seen.length; s++) {
+        const list = seen[s].kinds[kind];
+        for (let q = 0; q < list.length; q++) {
+          const i = list[q];
+          const k = i * 4;
+          const grow = grown[i];
+          if (grow < 0.004 && rnd[k + 3] === 0) continue;
+          const x = pos[k];
+          const y = pos[k + 1];
+          const z = pos[k + 2];
+          const far = (x - ex) * (x - ex) + (y - ey) * (y - ey) + (z - ez) * (z - ez);
+          if (far > reach) continue;
+          const l = levels[far < near2 ? 0 : far < mid2 ? 1 : far < tiny2 ? 2 : 3];
+          const to = l.data.array;
+          let o = l.n++ * 8;
+          to[o] = x;
+          to[o + 1] = y;
+          to[o + 2] = z;
+          to[o + 3] = pos[k + 3];
+          to[o + 4] = rnd[k];
+          to[o + 5] = grow;
+          to[o + 6] = rnd[k + 2];
+          to[o + 7] = rnd[k + 3];
+          if (kind === 2 || grow < 0.004 || far > shade2) continue;
+          o = under.n++ * 8;
+          dark[o] = x;
+          dark[o + 1] = y;
+          dark[o + 2] = z;
+          dark[o + 4] = rnd[k];
+          dark[o + 5] = grow;
+        }
+      }
+    }
+    for (const st of stands) st.end();
+    shade.end();
+  };
   group.userData.count = trees.count + palms.count + bushes.count;
   return group;
 }
@@ -381,6 +566,7 @@ export function makeGrass(detail = 1) {
   );
   const mesh = new THREE.Mesh(g, m);
   mesh.frustumCulled = false;
+  mesh.userData.thin = (share) => (g.instanceCount = Math.round(count * share));
   return mesh;
 }
 
@@ -584,6 +770,14 @@ export function makeVillages(field) {
 
   const target = new Float32Array(spots.count);
   group.userData = {
+    // Shows every home as it was at the start, while a picture is taken.
+    whole(yes) {
+      if (yes) {
+        this.kept = fate.array.slice();
+        fate.array.fill(0);
+      } else fate.array.set(this.kept);
+      fate.needsUpdate = true;
+    },
     reset() {
       fate.array.fill(0);
       target.fill(0);

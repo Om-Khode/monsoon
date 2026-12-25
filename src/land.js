@@ -1,27 +1,119 @@
 // Ground, sea, river and sky.
 import * as THREE from 'three';
-import { HN, RN, W, TANK } from './world.js';
+import { HN, RN, W, TANK, VILLAGES, riverX } from './world.js';
 import { material } from './shared.js';
 
+// The land as 64 pieces, so that those out of view are not drawn. Inside a piece, every tile of 32 cells has only
+// as many triangles as its shape needs: all of them along the river and in the villages, very few on a plain slope.
+export function groundPieces(field) {
+  const N = HN - 1;
+  const TILE = 32;
+  const tiles = Math.ceil(N / TILE);
+  const { h, cell } = field;
+  const at = (i, j) => h[j * HN + i];
+  const place = (i) => (i + 0.5) * cell - W / 2;
+  const lines = (from, step) => {
+    const out = [];
+    for (let i = from; i < Math.min(N, from + TILE); i += step) out.push(i);
+    out.push(Math.min(N, from + TILE));
+    return out;
+  };
+  // The largest gap between the true land and the land drawn with this step.
+  const gap = (i0, j0, step) => {
+    const is = lines(i0, step);
+    const js = lines(j0, step);
+    let worst = 0;
+    for (let b = 0; b < js.length - 1; b++) {
+      for (let a = 0; a < is.length - 1; a++) {
+        const [x0, x1, y0, y1] = [is[a], is[a + 1], js[b], js[b + 1]];
+        const [p, q, r, t] = [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)];
+        for (let j = y0; j <= y1; j++) {
+          for (let i = x0; i <= x1; i++) {
+            const u = (i - x0) / (x1 - x0);
+            const v = (j - y0) / (y1 - y0);
+            const flat = u + v <= 1 ? p + (q - p) * u + (r - p) * v : t + (r - t) * (1 - u) + (q - t) * (1 - v);
+            worst = Math.max(worst, Math.abs(at(i, j) - flat));
+          }
+        }
+      }
+    }
+    return worst;
+  };
+  const steps = new Uint8Array(tiles * tiles); // 0 is not drawn: deep under the sea
+  for (let tj = 0; tj < tiles; tj++) {
+    for (let ti = 0; ti < tiles; ti++) {
+      let low = 1e9;
+      let high = -1e9;
+      let close = 1e9; // to the river or a village
+      for (let j = tj * TILE; j <= Math.min(N, (tj + 1) * TILE); j++) {
+        for (let i = ti * TILE; i <= Math.min(N, (ti + 1) * TILE); i++) {
+          low = Math.min(low, at(i, j));
+          high = Math.max(high, at(i, j));
+          const x = place(i);
+          const z = place(j);
+          if (z > -320 && z < 240) close = Math.min(close, Math.abs(x - riverX(z)) - 8, ...VILLAGES.map((v) => Math.hypot(x - v.x, z - v.z) - 14));
+        }
+      }
+      if (high < -4) continue;
+      const shore = low < 1.5 && high > -3;
+      const x = place(ti * TILE + TILE / 2);
+      const z = place(tj * TILE + TILE / 2);
+      const away = Math.max(0, Math.abs(x) - 190, -270 - z); // hills are only seen from the valley
+      const allowed = close < 0 ? 0.1 : (shore ? 0.35 : 0.6) + away * 0.05;
+      let step = 1;
+      while (step < 8 && gap(ti * TILE, tj * TILE, step * 2) < allowed) step *= 2;
+      steps[tj * tiles + ti] = step;
+    }
+  }
+  const pieces = [];
+  for (let pj = 0; pj < tiles; pj += 2) {
+    for (let pi = 0; pi < tiles; pi += 2) {
+      const pos = [];
+      const idx = [];
+      const used = new Map();
+      const point = (i, j, sunk = 0) => {
+        const key = (j * HN + i) * 2 + (sunk ? 1 : 0);
+        if (!used.has(key)) {
+          used.set(key, pos.length / 3);
+          pos.push(place(i), at(i, j) - sunk, place(j));
+        }
+        return used.get(key);
+      };
+      for (let tj = pj; tj < Math.min(tiles, pj + 2); tj++) {
+        for (let ti = pi; ti < Math.min(tiles, pi + 2); ti++) {
+          const step = steps[tj * tiles + ti];
+          if (!step) continue;
+          const is = lines(ti * TILE, step);
+          const js = lines(tj * TILE, step);
+          for (let b = 0; b < js.length - 1; b++) {
+            for (let a = 0; a < is.length - 1; a++) {
+              const [p, q, r, t] = [point(is[a], js[b]), point(is[a + 1], js[b]), point(is[a], js[b + 1]), point(is[a + 1], js[b + 1])];
+              idx.push(p, r, q, q, r, t);
+            }
+          }
+          // Where a neighbour is coarser or finer, a small curtain hangs from the edge and closes the gap.
+          const curtain = (list, di, dj, make) => {
+            const [ni, nj] = [ti + di, tj + dj];
+            if (ni < 0 || nj < 0 || ni >= tiles || nj >= tiles || steps[nj * tiles + ni] === step) return;
+            for (let k = 0; k < list.length - 1; k++) {
+              const [a, b] = [make(list[k]), make(list[k + 1])];
+              const [p, q, r, t] = [point(...a), point(...b), point(...a, 2.5), point(...b, 2.5)];
+              idx.push(p, r, q, q, r, t, p, q, r, q, t, r);
+            }
+          };
+          curtain(is, 0, -1, (i) => [i, js[0]]);
+          curtain(is, 0, 1, (i) => [i, js.at(-1)]);
+          curtain(js, -1, 0, (j) => [is[0], j]);
+          curtain(js, 1, 0, (j) => [is.at(-1), j]);
+        }
+      }
+      if (idx.length) pieces.push({ pos, idx });
+    }
+  }
+  return pieces;
+}
+
 export function makeGround(field) {
-  const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(HN * HN * 3);
-  const idx = new Uint32Array((HN - 1) * (HN - 1) * 6);
-  for (let j = 0, p = 0; j < HN; j++) {
-    for (let i = 0; i < HN; i++, p += 3) {
-      pos[p] = (i + 0.5) * field.cell - W / 2;
-      pos[p + 1] = field.h[j * HN + i];
-      pos[p + 2] = (j + 0.5) * field.cell - W / 2;
-    }
-  }
-  for (let j = 0, p = 0; j < HN - 1; j++) {
-    for (let i = 0; i < HN - 1; i++, p += 6) {
-      const k = j * HN + i;
-      idx.set([k, k + HN, k + 1, k + 1, k + HN, k + HN + 1], p);
-    }
-  }
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
   const m = material(
     /* glsl */ `
     varying vec3 vP;
@@ -35,13 +127,14 @@ export function makeGround(field) {
     // Everything about the ground of a village at one point.
     struct Plot { float d, sq, field, yard, id, edge, rows; };
     Plot plotAt(int i, vec2 p, float y, float up, float n) {
-      Plot o;
+      Plot o = Plot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
       vec2 q = p - uVill[i].xy;
       o.d = length(q);
+      if (o.d > 56.0) return o;
       float tc = cos(uTurn[i]), ts = sin(uTurn[i]);
       vec2 u = vec2(q.x * tc + q.y * ts, q.y * tc - q.x * ts);
       o.sq = pow(pow(abs(u.x), 7.0) + pow(abs(u.y), 7.0), 1.0 / 7.0);
-      vec2 bent = u + (vec2(texture2D(uNoise, p * 0.0024).r, texture2D(uNoise, p * 0.0024 + 0.5).r) - 0.5) * 16.0;
+      vec2 bent = u + (vec2(textureLod(uNoise, p * 0.0024, 0.0).r, textureLod(uNoise, p * 0.0024 + 0.5, 0.0).r) - 0.5) * 16.0;
       float lane = floor(bent.y / 7.5);
       float wide = 9.0 + 3.5 * fract(lane * 0.37);
       vec2 c = vec2(bent.x / wide + lane * 0.43, bent.y / 7.5);
@@ -146,8 +239,10 @@ export function makeGround(field) {
       earth = mix(earth, vec3(0.64, 0.45, 0.26), smoothstep(0.55, 0.85, n2.r) * 0.45);
       earth *= 0.80 + 0.4 * n3.a;
       vec4 ck = texture2D(uNoise, p * 0.017);
-      vec4 ck2 = texture2D(uNoise, p * 0.049 + 0.21);
-      float crack = max(smoothstep(0.13, 0.03, ck.g), 0.65 * smoothstep(0.16, 0.04, ck2.g));
+      float crack = smoothstep(0.13, 0.03, ck.g);
+      #ifndef LITE
+      crack = max(crack, 0.65 * smoothstep(0.16, 0.04, texture2D(uNoise, p * 0.049 + 0.21).g));
+      #endif
       crack *= near * (1.0 - rock) * (1.0 - sand) * smoothstep(0.55, 0.15, wet) * smoothstep(0.5, 0.1, green);
       earth *= 1.0 - 0.62 * crack;
       earth = mix(earth, vec3(0.80, 0.64, 0.42) * (0.9 + 0.2 * n3.a), sand);
@@ -185,6 +280,7 @@ export function makeGround(field) {
       // Small bumps.
       float b0 = n3.a, bx = texture2D(uNoise, (p + vec2(0.5, 0.0)) * 0.09).a, bz = texture2D(uNoise, (p + vec2(0.0, 0.5)) * 0.09).a;
       vec2 bump = vec2(b0 - bx, b0 - bz) * 0.7;
+      #ifndef LITE
       if (N.y < 0.97) {
         // On slopes the fine noise shows its grid, so broken stone is used there, turned off the axes.
         vec2 k = mat2(0.8, -0.6, 0.6, 0.8) * p;
@@ -192,6 +288,9 @@ export function makeGround(field) {
         vec2 stoneBump = vec2(s0 - texture2D(uNoise, (k + vec2(0.64, -0.48)) * 0.031).r, s0 - texture2D(uNoise, (k + vec2(0.48, 0.64)) * 0.031).r) * 4.0;
         bump = mix(stoneBump, bump, smoothstep(0.90, 0.97, N.y));
       }
+      #else
+      bump *= smoothstep(0.90, 0.97, N.y);
+      #endif
       N = normalize(N + vec3(bump.x, 0.0, bump.y) * near);
 
       float light = sat(dot(N, uSun)) * land.g * stormShade(vP);
@@ -212,9 +311,17 @@ export function makeGround(field) {
       gl_FragColor = vec4(haze(col, vP), 1.0);
     }`,
   );
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false;
-  return mesh;
+  const group = new THREE.Group();
+  for (const { pos, idx } of groundPieces(field)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, m);
+    mesh.renderOrder = 5; // after the plants, which hide much of it
+    group.add(mesh);
+  }
+  return group;
 }
 
 const waterLook = /* glsl */ `
@@ -318,7 +425,9 @@ export function makeRiver(points) {
     uniform sampler2D uFlow;
     varying vec3 vP;
     varying vec3 vF;
+    varying float vEnd;
     void main() {
+      vEnd = smoothstep(1.0, 0.93, aData.z);
       float f = texture2D(uFlow, vec2(aData.z, 0.5)).r * 2.0;
       float side = mod(float(gl_VertexID), 2.0) * 2.0 - 1.0;
       vec3 p = position;
@@ -332,6 +441,7 @@ export function makeRiver(points) {
       /* glsl */ `
     varying vec3 vP;
     varying vec3 vF;
+    varying float vEnd;
     void main() {
       float f = vF.z;
       if (f < 0.03) discard;
@@ -342,7 +452,7 @@ export function makeRiver(points) {
         c = mix(c, pig(0.70, 0.56, 0.38), cut(f - 1.05) * 0.8); // a flood runs brown
         c = mix(c, pig(0.95, 0.96, 0.92), waves(vec2(q.y * 0.55, vF.x * 9.0), 3.0, 0.0));
         c = mix(c, pig(0.15, 0.20, 0.27), 1.0 - smoothstep(0.12, 0.34, deep));
-        gl_FragColor = vec4(plane(c, vP), cut(deep - 0.03) * smoothstep(0.05, 0.12, f));
+        gl_FragColor = vec4(plane(c, vP), cut(deep - 0.03) * smoothstep(0.05, 0.12, f) * vEnd);
         return;
       }
       vec3 N = ripples(q * vec2(1.6, 0.8), uTime, 0.5);
@@ -358,7 +468,7 @@ export function makeRiver(points) {
       float streak = texture2D(uNoise, q * vec2(0.05, 0.012)).r;
       float foam = smoothstep(0.62, 0.8, streak) * 0.35 + smoothstep(0.55, 0.0, bed) * 0.4;
       col = mix(col, vec3(0.85) * (0.4 + 0.6 * shade), foam);
-      gl_FragColor = vec4(haze(col, vP), smoothstep(0.03, 0.28, f + (texture2D(uNoise, vP.xz * 0.05).r - 0.5) * 0.12) * sat(bed * 2.0));
+      gl_FragColor = vec4(haze(col, vP), smoothstep(0.03, 0.28, f + (texture2D(uNoise, vP.xz * 0.05).r - 0.5) * 0.12) * sat(bed * 2.0) * vEnd);
     }`,
     { transparent: true, uniforms: { uFlow: { value: tex } }, side: THREE.DoubleSide },
   );
@@ -496,6 +606,6 @@ export function makeSky() {
   );
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), m);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
+  mesh.renderOrder = 10; // last of the solid things: only where nothing else is
   return mesh;
 }

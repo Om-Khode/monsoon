@@ -14,6 +14,10 @@ export class Hud {
     this.point = new THREE.Vector3();
     this.signs = [];
     this.known = newKnown(); // kept from year to year
+    // Asking the page for its size makes it lay itself out again, so that is done only when it changes.
+    const size = () => ([this.w, this.h] = [innerWidth, innerHeight]);
+    addEventListener('resize', size);
+    size();
     this.moon = $('moon').querySelector('canvas').getContext('2d');
   }
 
@@ -106,14 +110,13 @@ export class Hud {
   // Puts a sign over a place, or at the edge of the screen pointing towards it.
   place(s, x, y, z, camera) {
     const p = this.point.set(x, y, z).project(camera);
-    const w = innerWidth;
-    const h = innerHeight;
+    const { w, h } = this;
     const behind = p.z > 1;
     let sx = (p.x * (behind ? -1 : 1) * 0.5 + 0.5) * w;
     let sy = (-p.y * (behind ? -1 : 1) * 0.5 + 0.5) * h;
     if (behind) sy = h * 2;
     const mx = Math.min(110, w * 0.2);
-    const top = 100;
+    const top = w < 640 ? 200 : h < 480 ? 124 : 100; // below the news
     const bottom = h - (w < 640 ? 262 : 104);
     const away = sx < mx || sx > w - mx || sy < top || sy > bottom;
     let angle = 0;
@@ -127,12 +130,13 @@ export class Hud {
       sy = cy + dy * k;
       angle = Math.atan2(dy, dx);
     }
-    s.el.classList.toggle('away', away);
+    if (s.away !== away) s.el.classList.toggle('away', away);
+    s.away = away;
     s.x = sx;
     s.y = sy;
     if (away) {
-      const hw = s.el.offsetWidth / 2;
-      const hh = s.el.offsetHeight / 2;
+      const hw = s.half || 58;
+      const hh = 22;
       const bw = hw + 11;
       const bh = hh + 11;
       const k = Math.min(bw / Math.abs(Math.cos(angle) || 1e-6), bh / Math.abs(Math.sin(angle) || 1e-6));
@@ -142,23 +146,43 @@ export class Hud {
     }
   }
 
-  // Signs never cover each other: the ones that would are pushed sideways.
+  // Signs never cover each other. They are pushed apart sideways, or up and down where the screen is too narrow for that.
   spread() {
-    const shown = [...this.signs, this.rock].filter((s) => s.el.style.display !== 'none').sort((a, b) => a.x - b.x);
-    for (let i = 1; i < shown.length; i++) {
-      for (let k = i - 1; k >= 0; k--) {
-        const a = shown[k];
-        const b = shown[i];
-        const gap = 132 - (b.x - a.x);
-        if (gap <= 0 || Math.abs(a.y - b.y) > 50) continue;
-        a.x -= gap / 2;
-        b.x += gap / 2;
-      }
+    const { w, h } = this;
+    const narrow = w < 640;
+    const shown = (this.rock.hidden ? this.signs.slice() : [...this.signs, this.rock]).sort((a, b) => (narrow ? a.y - b.y : a.x - b.x));
+    for (const s of shown) {
+      if (s.half && s.words === s.measured) continue;
+      s.measured = s.words;
+      s.half = (s.el.offsetWidth || 116) / 2;
     }
-    const half = 58;
-    // Keep clear of the rain gauge in the lower left corner.
-    for (const s of shown) s.x = clamp(s.x, innerWidth > 640 && s.y > innerHeight * 0.55 ? 230 : half, innerWidth - half);
+    for (let round = 0; round < 6; round++) {
+      for (let i = 1; i < shown.length; i++) {
+        for (let k = i - 1; k >= 0; k--) {
+          const a = shown[k];
+          const b = shown[i];
+          const across = a.half + b.half + 8 - Math.abs(b.x - a.x);
+          const down = 50 - Math.abs(b.y - a.y);
+          if (across <= 0 || down <= 0) continue;
+          if (narrow) {
+            a.y -= down / 2;
+            b.y += down / 2;
+          } else {
+            a.x -= across / 2;
+            b.x += across / 2;
+          }
+        }
+      }
+      // Keep clear of the rain gauge in the lower left corner.
+      for (const s of shown) s.x = clamp(s.x, !narrow && s.y > h * 0.55 ? 172 + s.half : s.half + 6, w - s.half - 6);
+    }
     for (const s of shown) s.el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+
+  write(s, words) {
+    if (s.words === words) return;
+    s.words = words;
+    s.text.textContent = words;
   }
 
   update(season, camera, dt, frame) {
@@ -171,16 +195,18 @@ export class Hud {
       const s = this.signs[i];
       this.place(s, v.x, v.ground + 17, v.z, camera);
       if (frame % 6) return;
-      s.el.className = `sign ${v.homes ? v.state : 'gone'}${s.el.classList.contains('away') ? ' away' : ''}`;
+      const look = `sign ${v.homes ? v.state : 'gone'}${s.away ? ' away' : ''}`;
+      if (s.el.className !== look) s.el.className = look;
       s.fill.style.transform = `scaleY(${clamp(v.tank / 1.4)})`;
       const word = v.homes ? WORD[v.state] : 'Empty';
-      s.text.textContent = v.homes ? `${word ? `${word}, ` : ''}${v.homes} ${v.homes === 1 ? 'home' : 'homes'}` : word;
+      this.write(s, v.homes ? `${word ? `${word}, ` : ''}${v.homes} ${v.homes === 1 ? 'home' : 'homes'}` : word);
     });
     const dam = sim.dams[0];
-    this.rock.el.style.display = dam ? '' : 'none';
+    if (this.rock.hidden !== !dam) this.rock.el.style.display = dam ? '' : 'none';
+    this.rock.hidden = !dam;
     if (dam) {
       this.place(this.rock, dam.x, 20, dam.z, camera);
-      this.rock.text.textContent = dam.pond < 0.35 ? 'Water is gathering' : dam.pond < 0.8 ? 'Filling up behind it' : 'About to burst';
+      this.write(this.rock, dam.pond < 0.35 ? 'Water is gathering' : dam.pond < 0.8 ? 'Filling up behind it' : 'About to burst');
     }
     this.spread();
     if (frame % 6 === 0) {

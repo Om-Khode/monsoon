@@ -3,7 +3,7 @@ import { buildHeightfield, buildRiver, Sim, Storm, SN, VILLAGES, clamp } from '.
 import { Season, MONTHS, HOMES } from './season.js';
 import * as robots from './robot.js';
 import { shared, sun } from './shared.js';
-import { noiseTexture, landTexture } from './textures.js';
+import { makeTextures } from './textures.js';
 import { makeGround, makeSea, makeRiver, makeSky, makeTanks } from './land.js';
 import { makePlants, makeGrass, makeVillages, makeRain, makeShower, makeDust, makeBirds } from './life.js';
 import { makeDustFront, makeSlides, makeFlames, makeBolt, makeHillRain } from './trouble.js';
@@ -18,19 +18,23 @@ const screen = (name) => (document.body.dataset.screen = name);
 await new Promise((r) => setTimeout(r, 30)); // let the loading text paint
 
 const field = buildHeightfield();
+const baking = makeTextures(field, sun);
+const ground = makeGround(field);
 let year = Number(query.get('year')) || 1;
 let sim, storm, season, robot;
 
 const stateTexture = new THREE.DataTexture(new Uint8Array(SN * SN * 4), SN, SN);
 stateTexture.minFilter = stateTexture.magFilter = THREE.LinearFilter;
 shared.uState.value = stateTexture;
-shared.uNoise.value = noiseTexture();
-shared.uLand.value = landTexture(field, sun);
+const { uNoise, uLand, uVol } = await baking;
+shared.uNoise.value = uNoise;
+shared.uLand.value = uLand;
 VILLAGES.forEach((v, i) => (shared.uVill.value[i].z = v.ground));
 
-const view = new View($('view'));
+const view = new View($('view'), uVol);
 const river = makeRiver(buildRiver(field));
 const grass = makeGrass();
+const plants = makePlants(field);
 const dust = makeDust();
 const villages = makeVillages(field);
 const front = makeDustFront();
@@ -39,10 +43,35 @@ const flames = makeFlames(field);
 const bolt = makeBolt(field);
 const hills = makeHillRain();
 const shower = makeShower();
-view.scene.add(makeSky(), makeGround(field), makeSea(), river, makeTanks(), makePlants(field), grass, villages, makeRain(), dust, makeBirds(), front, slides, flames, bolt, hills, shower);
+view.scene.add(makeSky(), ground, makeSea(), river, makeTanks(), plants, grass, villages, makeRain(), dust, makeBirds(), front, slides, flames, bolt, hills, shower);
 const cloudUniforms = view.world.cloud.material.uniforms;
 const sound = new Sound();
 const hud = new Hud();
+
+// ---------- how much is drawn ----------
+const PHONE = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+let drawn = 0;
+view.prepare = () => {
+  // The lists of plants are remade every fourth picture, or at once when the view jumps.
+  if (drawn++ % 4 && !view.stale) return;
+  plants.userData.cull(camera, sim.green, shared.uGreen.value, view.level, view.stale);
+  view.stale = false;
+};
+view.onLevel = (l) => {
+  grass.userData.thin(l.grass);
+  if (shared.uNoise.value.anisotropy === l.sharp) return;
+  shared.uNoise.value.anisotropy = l.sharp;
+  shared.uNoise.value.needsUpdate = true;
+};
+const GRAPHICS = ['auto', 'light', 'medium', 'full'];
+const asked = query.get('graphics') || localStorage.getItem('monsoon-graphics');
+let graphics = GRAPHICS.includes(asked) ? asked : 'auto';
+function setGraphics(name) {
+  graphics = name;
+  $('graphics').textContent = `Graphics: ${name}`;
+  if (name === 'auto') view.choose(PHONE);
+  else view.setLevel(name);
+}
 
 // ---------- the two looks ----------
 let painted = query.has('painted') || (!query.has('real') && localStorage.getItem('monsoon-look') === 'painted');
@@ -148,6 +177,7 @@ function moveCamera(dt, time) {
 function photograph(target) {
   const p = camera.position.clone();
   const q = camera.quaternion.clone();
+  view.stale = true;
   camera.position.set(34, 104, 262);
   camera.lookAt(-4, 6, 20);
   const keep = ['uRain', 'uFlash', 'uStormR', 'uGloom', 'uDrink'].map((k) => [k, shared[k].value]);
@@ -164,6 +194,7 @@ function photograph(target) {
   for (const [k, v] of keep) shared[k].value = v;
   camera.position.copy(p);
   camera.quaternion.copy(q);
+  view.stale = true;
 }
 
 // ---------- game flow ----------
@@ -196,16 +227,38 @@ function pushState() {
   river.userData.update(sim.river);
   season.villages.forEach((v, i) => (shared.uVill.value[i].w = v.tank));
 }
-// The dry valley is photographed in both looks, because the look can be changed at any time.
-const dry = [false, true].map(() => Object.assign(document.createElement('canvas'), { width: 1200, height: 675 }));
+// The dry valley as it was when the year began, photographed in each look when that look first needs it.
+const dry = [false, true].map(() => Object.assign(document.createElement('canvas'), { width: 1200, height: 675, taken: false }));
+let first = null;
+function dryPicture() {
+  const c = dry[painted ? 1 : 0];
+  if (c.taken) return c;
+  c.taken = true;
+  const now = { green: sim.green, wet: sim.wet, ash: sim.ash, fire: sim.fire, river: sim.river };
+  const tone = shared.uGreen.value;
+  const passing = [front, slides, flames, shower, hills, bolt].filter((o) => o.visible);
+  passing.forEach((o) => (o.visible = false));
+  Object.assign(sim, first.land);
+  shared.uGreen.value = 0;
+  pushState();
+  shared.uVill.value.forEach((v, i) => (v.w = first.tanks[i]));
+  villages.userData.whole(true);
+  photograph(c);
+  villages.userData.whole(false);
+  passing.forEach((o) => (o.visible = true));
+  Object.assign(sim, now);
+  shared.uGreen.value = tone;
+  pushState();
+  return c;
+}
 function play() {
   sound.start();
-  const chosen = painted;
-  dry.forEach((c, i) => {
-    view.setPainted(i === 1);
-    photograph(c);
-  });
-  view.setPainted(chosen);
+  first = {
+    land: { green: sim.green.slice(), wet: sim.wet.slice(), ash: sim.ash.slice(), fire: new Map(), river: sim.river.slice() },
+    tanks: season.villages.map((v) => v.tank),
+  };
+  dry.forEach((c) => (c.taken = false));
+  dryPicture();
   mode = 'play';
   screen('play');
   $('start').blur();
@@ -245,7 +298,7 @@ function finish() {
   screen('end');
 }
 function endPictures() {
-  $('before').getContext('2d').drawImage(dry[painted ? 1 : 0], 0, 0);
+  $('before').getContext('2d').drawImage(dryPicture(), 0, 0);
   photograph($('after'));
 }
 function slide(v) {
@@ -283,6 +336,11 @@ $('finish').onclick = () => {
   play();
 };
 $('mute').onclick = toggleSound;
+$('graphics').onclick = () => {
+  setGraphics(GRAPHICS[(GRAPHICS.indexOf(graphics) + 1) % GRAPHICS.length]);
+  localStorage.setItem('monsoon-graphics', graphics);
+  view.render();
+};
 for (const b of document.querySelectorAll('.look')) {
   b.onclick = () => {
     toggleLook();
@@ -326,7 +384,7 @@ const auto = query.has('auto');
 let last = performance.now();
 let time = 0;
 let frame = 0;
-let ground = 0;
+let floor = 0;
 function advance(dt) {
   if (mode !== 'play') return;
   const input = auto ? robot.input() : readInput();
@@ -338,6 +396,8 @@ function advance(dt) {
 function loop(now) {
   requestAnimationFrame(loop);
   const ms = now - last;
+  // Never more than about 60 pictures a second, however fast the screen is, and half of that while nothing happens.
+  if (ms < (mode === 'play' ? 11.5 : 30)) return;
   last = now;
   if (mode === 'paused') return;
   const dt = Math.min(0.05, ms / 1000);
@@ -345,14 +405,14 @@ function loop(now) {
   frame++;
   advance(dt);
   blend = clamp(blend + (mode === 'title' ? -dt : dt) / 2.4);
-  if (frame % 2 === 0) pushState();
+  if (frame % 4 === 0) pushState();
 
   const last3 = season.month === 2 && mode === 'play';
   const goalTone = clamp((season.time / 285) * 0.55 + sim.cover * 0.7);
   tone += (goalTone - tone) * Math.min(1, dt * 1.2);
   gloom += ((last3 ? 0.5 + 0.42 * Math.min(1, season.surge) : 0) - gloom) * Math.min(1, dt * 0.7);
   flash *= Math.exp(-dt * 5);
-  ground += (Math.max(0, field.at(storm.x, storm.z)) - ground) * Math.min(1, dt * 4);
+  floor += (Math.max(0, field.at(storm.x, storm.z)) - floor) * Math.min(1, dt * 4);
   shared.uTime.value = time;
   if (mode !== 'end') shared.uGreen.value = tone;
   shared.uGloom.value = gloom;
@@ -362,7 +422,7 @@ function loop(now) {
   shared.uDrink.value = storm.drinking;
   shared.uWater.value = storm.water;
   shared.uFlash.value = flash < 0.004 ? 0 : flash;
-  cloudUniforms.uGroundY.value = ground - 3;
+  cloudUniforms.uGroundY.value = floor - 3;
   villages.userData.update(dt, season.villages);
   front.userData.update(season.gust, dt);
   slides.userData.update(dt);
@@ -374,7 +434,7 @@ function loop(now) {
   const ahead = 38;
   grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
   dust.material.uniforms.uCentre.value.copy(grass.material.uniforms.uCentre.value);
-  if (ms < 200) view.adapt(ms); // before drawing: a change of size wipes the canvas
+  if (mode === 'play' && graphics === 'auto') view.adapt(ms); // before drawing: a change of size wipes the canvas
   view.render();
   if (mode === 'play') {
     hud.update(season, camera, dt, frame);
@@ -383,6 +443,8 @@ function loop(now) {
 }
 newYear();
 setLook(painted);
+moveCamera(0, 0);
+setGraphics(graphics);
 
 // For checking the look: ?auto lets the robot play, &skip=60 jumps ahead that many seconds.
 if (auto) {
@@ -392,5 +454,18 @@ if (auto) {
   blend = 1;
   camYaw = storm.yaw;
 } else screen('title');
+if (query.has('fps')) {
+  // For finding out why a device is slow: open the game with ?fps at the end of its address.
+  const box = document.body.appendChild(Object.assign(document.createElement('p'), { id: 'fps' }));
+  const gl = view.renderer.getContext();
+  const chip = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = chip ? gl.getParameter(chip.UNMASKED_RENDERER_WEBGL).replace(/^ANGLE \(|\)$/g, '').slice(0, 60) : '';
+  let was = 0;
+  setInterval(() => {
+    const { width, height } = view.renderer.domElement;
+    box.textContent = `${frame - was} pictures a second, ${view.level.name}, ${width} x ${height}, trial ${view.measured?.toFixed(1) ?? '-'} ms, ${name}`;
+    was = frame;
+  }, 1000);
+}
 window.monsoon = { view, sound, get sim() { return sim; }, get storm() { return storm; }, get season() { return season; }, get mode() { return mode; } };
 requestAnimationFrame(loop);

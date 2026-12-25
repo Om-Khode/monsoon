@@ -194,7 +194,7 @@ export class Sim {
     this.tick = 0;
     this.cover = 0; // share of the valley that is green
     this.valley = 0;
-    this.half = [0, 0];
+    this.part = [0, 0, 0, 0];
     this.cell = S / SN;
     for (let j = 0; j < SN; j++) {
       for (let i = 0; i < SN; i++) {
@@ -323,15 +323,15 @@ export class Sim {
     }
   }
 
-  // The ground changes slowly, so every other row is updated each step, with twice the time.
+  // The ground changes slowly, so every fourth row is updated each step, with four times the time.
   step(dt) {
     const { wet, green, land, fertility, ash } = this;
     this.tick++;
-    const odd = this.tick & 1;
-    const t = dt * 2;
+    const turn = [0, 2, 1, 3][this.tick & 3];
+    const t = dt * 4;
     const seep = Math.min(0.5, t * 0.5);
     let sum = 0;
-    for (let j = 1 + odd; j < SN - 1; j += 2) {
+    for (let j = 1 + turn; j < SN - 1; j += 4) {
       let row = 0;
       for (let k = j * SN + 1, end = k + SN - 2; k < end; k++) {
         const kind = land[k];
@@ -366,8 +366,8 @@ export class Sim {
       const z = ((j + 0.5) * S) / SN - S / 2;
       if (row && z > -300 && z < 200) this.runoff[riverIndex(z)] += row * TUNE.spring * t;
     }
-    this.half[odd] = sum;
-    this.cover = (this.half[0] + this.half[1]) / this.valley;
+    this.part[turn] = sum;
+    this.cover = (this.part[0] + this.part[1] + this.part[2] + this.part[3]) / this.valley;
     if (this.fire.size) this.burn(dt);
     this.flow(dt);
     for (const [k, r, f] of this.banks) if (this.river[r] > 0.3) wet[k] = Math.max(wet[k], Math.min(0.75, this.river[r]) * f);

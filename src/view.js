@@ -4,10 +4,17 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { material } from './shared.js';
-import { cloudVolume } from './textures.js';
+import { material, setShaders } from './shared.js';
 import { paintJoin, billows } from './paint.js';
-import { shared } from './shared.js';
+
+// pixels: the most that are drawn, smooth: samples along edges, cloud: share of the width and height it is drawn at,
+// near, mid and tiny: how far away the plants become simpler, bushes and shade: how far away they are drawn at all, grass: share of the blades.
+export const LEVELS = {
+  full: { name: 'full', pixels: 2.1e6, density: 1.5, smooth: 4, glow: true, lite: false, cloud: 0.5, steps: 44, lights: 4, sharp: 8, near: 150, mid: 300, tiny: 1000, bushes: 1000, shade: 500, grass: 0.8 },
+  medium: { name: 'medium', pixels: 1.3e6, density: 1.5, smooth: 2, glow: true, lite: false, cloud: 0.42, steps: 32, lights: 3, sharp: 4, near: 105, mid: 220, tiny: 440, bushes: 420, shade: 400, grass: 0.5 },
+  light: { name: 'light', pixels: 0.52e6, density: 1.25, smooth: 0, glow: false, lite: true, cloud: 0.36, steps: 22, lights: 2, sharp: 2, near: 0, mid: 130, tiny: 240, bushes: 260, shade: 260, grass: 0.25 },
+};
+const LOWER = { full: 'medium', medium: 'light' };
 
 const quadVertex = /* glsl */ `
 varying vec2 vUv;
@@ -30,9 +37,10 @@ float cloud(vec3 p, bool fine) {
   float shape = 1.0 - length(vec2(r * 0.90, tall));
   if (shape < -0.42) return 0.0;
   vec3 w = (p - uStorm) * 0.0165 * pow(35.0 / uStormR, 0.7) + vec3(uTime * 0.0040, -uTime * 0.0070, uTime * 0.0022);
-  float n = texture(uVol, w).r;
+  float n = textureLod(uVol, w, 0.0).r;
   float d = shape * 1.25 + (n - 0.42) * 1.30;
-  if (fine) d -= (1.0 - texture(uVol, w * 3.9 + 0.3).g) * 0.40 - 0.13;
+  if (d < -0.12) return 0.0;
+  if (fine && d < 0.70) d -= (1.0 - textureLod(uVol, w * 3.9 + 0.3, 0.0).g) * 0.40 - 0.13;
   return smoothstep(0.02, 0.42, d) * smoothstep(-0.36, -0.20, q.y + (n - 0.5) * 0.10);
 }
 
@@ -56,7 +64,6 @@ void main() {
   float t1 = min(min(min(mx.x, mx.y), mx.z), limit);
   if (t1 <= t0) return;
 
-  const int STEPS = 52;
   float dt = (t1 - t0) / float(STEPS);
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float t = t0 + dt * jitter;
@@ -77,10 +84,10 @@ void main() {
       float tau = 0.0;
       float ls = R * 0.10;
       vec3 q = p;
-      for (int k = 0; k < 4; k++) {
+      for (int k = 0; k < LIGHTS; k++) {
         q += uSun * ls;
         tau += cloud(q, false) * ls;
-        ls *= 1.55;
+        ls *= LIGHT_STRIDE;
       }
       tau *= sigma;
       float lit = exp(-tau * 0.70) * 0.82 + exp(-tau * 0.14) * 0.18;
@@ -130,11 +137,16 @@ void main() {
   vec2 q = vUv - 0.5;
   col *= 1.0 - dot(q, q) * 0.55;
   gl_FragColor = vec4(min(col, vec3(24.0)), 1.0);
+  // These two do something only when this is the last step before the screen.
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 class WorldPass extends Pass {
-  constructor(scene, camera) {
+  constructor(scene, camera, volume) {
     super();
+    this.painting = false;
+    this.share = 0.5;
     this.scene = scene;
     this.camera = camera;
     this.sceneRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
@@ -142,11 +154,12 @@ class WorldPass extends Pass {
     this.cloudRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
     this.cloud = new FullScreenQuad(
       material(quadVertex, cloudFragment, {
+        defines: { STEPS: 44, LIGHTS: 4, LIGHT_STRIDE: '1.55' },
         depthTest: false,
         depthWrite: false,
         uniforms: {
           uDepth: { value: this.sceneRT.depthTexture },
-          uVol: { value: cloudVolume() },
+          uVol: { value: volume },
           uInvProj: { value: camera.projectionMatrixInverse },
           uInvView: { value: camera.matrixWorld },
           uEye: { value: camera.position },
@@ -184,8 +197,8 @@ class WorldPass extends Pass {
   setSize(w, h) {
     this.painted.material.uniforms.uFine.value.set(1, 1).multiplyScalar(Math.max(1, h / 900)).divide(new THREE.Vector2(w, h));
     this.sceneRT.setSize(w, h);
-    const cw = Math.max(1, Math.round(w / 2));
-    const ch = Math.max(1, Math.round(h / 2));
+    const cw = Math.max(1, Math.round(w * this.share));
+    const ch = Math.max(1, Math.round(h * this.share));
     this.cloudRT.setSize(cw, ch);
     this.join.material.uniforms.uTexel.value.set(1 / cw, 1 / ch);
   }
@@ -194,7 +207,7 @@ class WorldPass extends Pass {
     renderer.setRenderTarget(this.sceneRT);
     renderer.clear();
     renderer.render(this.scene, this.camera);
-    const painted = shared.uPaint.value > 0.5;
+    const painted = this.painting;
     if (painted) this.painted.material.uniforms.uPixel.value = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.sceneRT.height;
     else {
       renderer.setRenderTarget(this.cloudRT);
@@ -206,7 +219,7 @@ class WorldPass extends Pass {
 }
 
 export class View {
-  constructor(canvas) {
+  constructor(canvas, volume) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
@@ -214,26 +227,46 @@ export class View {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
     this.composer = new EffectComposer(this.renderer);
-    this.world = new WorldPass(this.scene, this.camera);
+    this.world = new WorldPass(this.scene, this.camera, volume);
     this.composer.addPass(this.world);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.65, 1.1);
     this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.scale = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.output = new OutputPass();
+    this.composer.addPass(this.output);
+    this.shrink = 1; // below 1 on a device that cannot keep up
     this.slow = 0;
-    this.fast = 0;
-    this.resize();
+    this.painted = false;
+    this.setLevel('full');
     window.addEventListener('resize', () => {
       this.resize();
       this.render(); // the loop does not draw while the game is paused
     });
   }
 
+  setLevel(name) {
+    const l = (this.level = LEVELS[name]);
+    const { world } = this;
+    world.share = l.cloud;
+    world.sceneRT.samples = l.smooth;
+    world.sceneRT.dispose();
+    const cloud = world.cloud.material;
+    Object.assign(cloud.defines, { STEPS: l.steps, LIGHTS: l.lights, LIGHT_STRIDE: l.lights < 3 ? '2.4' : l.lights < 4 ? '1.9' : '1.55' });
+    cloud.needsUpdate = true;
+    this.shrink = 1;
+    this.stale = true;
+    this.onLevel?.(l);
+    this.setPainted(this.painted);
+    this.resize();
+  }
+
   // Paint colours are chosen exactly, so they skip the film response and the glow.
   setPainted(on) {
-    shared.uPaint.value = on ? 1 : 0;
+    this.painted = on;
+    this.world.painting = on;
+    setShaders({ painted: on, lite: this.level.lite });
     this.renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    this.bloom.enabled = !on;
+    this.bloom.enabled = this.level.glow && !on;
+    this.output.enabled = this.bloom.enabled; // otherwise the world itself is the last step
   }
 
   resize() {
@@ -242,32 +275,67 @@ export class View {
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 66 : 50;
     this.camera.updateProjectionMatrix();
+    const l = this.level;
+    this.scale = Math.min(window.devicePixelRatio || 1, l.density, Math.sqrt(l.pixels / (w * h))) * this.shrink;
+    this.stale = true;
     this.renderer.setPixelRatio(this.scale);
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(this.scale);
     this.composer.setSize(w, h);
   }
 
-  // Lowers the resolution on slow computers, and raises it again when there is room.
-  adapt(ms) {
-    if (ms > 24) this.slow++;
-    else this.slow = Math.max(0, this.slow - 0.5);
-    this.fast = ms < 12 ? this.fast + 1 : 0;
-    const max = Math.min(window.devicePixelRatio || 1, 1.5);
-    if (this.slow > 40 && this.scale > 0.55) {
-      this.scale = Math.max(0.55, this.scale * 0.85);
-      this.slow = 0;
-      this.wobbled = (this.wobbled || 0) + 1;
-      this.resize();
-    } else if (this.fast > 400 && this.scale < max && !(this.wobbled > 2)) {
-      this.scale = Math.min(max, this.scale * 1.12);
-      this.fast = 0;
+  // How long one picture takes, in milliseconds. The graphics chip is made to finish before the clock is read.
+  time() {
+    const gl = this.renderer.getContext();
+    const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.render();
+    finish();
+    // A resting chip needs some work before it runs at full speed.
+    const start = performance.now();
+    let best = 1e9;
+    while (performance.now() - start < 450) {
+      const t = performance.now();
+      for (let k = 0; k < 4; k++) this.render();
+      finish();
+      best = Math.min(best, (performance.now() - t) / 4);
+    }
+    return best;
+  }
+
+  // Chooses how much to draw by trying it out. Phones begin at the bottom, computers at the top.
+  choose(phone) {
+    this.setLevel(phone ? 'light' : 'full');
+    let ms = this.time();
+    this.measured = ms;
+    if (phone && ms < 4) this.setLevel('medium');
+    while (!phone && ms > 7 && LOWER[this.level.name]) {
+      this.setLevel(LOWER[this.level.name]);
+      ms = this.time();
+    }
+    if (this.level.name === 'light' && ms > 17) {
+      this.shrink = Math.max(0.6, Math.sqrt(17 / ms));
       this.resize();
     }
   }
 
+  // Draws less when the device falls behind while playing: first fewer pixels, then a lower level.
+  // When it is far behind, the lower level comes at once.
+  adapt(ms) {
+    // The worse the lag, the sooner it acts. One long gap, such as after changing tabs, is not enough.
+    if (ms > 27) this.slow += Math.min(ms, 150) / 27;
+    else this.slow = Math.max(0, this.slow - 0.5);
+    if (this.slow < 60) return;
+    this.slow = 0;
+    const lower = LOWER[this.level.name];
+    if (this.shrink > 0.65 && !(lower && ms > 45)) {
+      this.shrink *= 0.84;
+      this.resize();
+    } else if (lower) this.setLevel(lower);
+  }
+
   render() {
     this.camera.updateMatrixWorld();
+    this.prepare?.();
     this.composer.render();
   }
 }

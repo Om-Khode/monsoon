@@ -17,7 +17,6 @@ export const shared = {
   uFlashPos: { value: new THREE.Vector3() },
   uGloom: { value: 0 }, // how dark the sky is
   uDrink: { value: 0 },
-  uPaint: { value: 0 }, // 1 draws everything as a miniature painting
   uVill: { value: VILLAGES.map((v) => new THREE.Vector4(v.x, v.z, 0, 0.3)) }, // x, z, ground, water in the tank
   uTurn: { value: new THREE.Vector3(...VILLAGES.map((v) => v.turn)) },
   uState: { value: null },
@@ -26,7 +25,13 @@ export const shared = {
 };
 
 export const common = /* glsl */ `
-uniform float uTime, uGreen, uStormR, uRain, uWater, uFlash, uGloom, uDrink, uPaint;
+uniform float uTime, uGreen, uStormR, uRain, uWater, uFlash, uGloom, uDrink;
+// The two looks are compiled apart, so that neither carries the weight of the other.
+#ifdef PAINTED
+#define uPaint 1.0
+#else
+#define uPaint 0.0
+#endif
 uniform vec4 uVill[3];
 uniform vec3 uTurn;
 uniform vec3 uSun, uStorm, uFlashPos;
@@ -81,6 +86,19 @@ vec3 flashLight(vec3 p) {
 }
 `;
 
+const made = [];
+// painted: the miniature look. lite: less fine detail, for phones and other small graphics chips.
+export function setShaders({ painted, lite }) {
+  for (const m of made) {
+    if (!!m.defines.PAINTED === painted && !!m.defines.LITE === lite) continue;
+    delete m.defines.PAINTED;
+    delete m.defines.LITE;
+    if (painted) m.defines.PAINTED = 1;
+    if (lite) m.defines.LITE = 1;
+    m.needsUpdate = true;
+  }
+}
+
 export function material(vertexShader, fragmentShader, options = {}) {
   const { uniforms = {}, ...rest } = options;
   // Alpha in the picture belongs to the opaque things, which keep their outline number there.
@@ -93,10 +111,13 @@ export function material(vertexShader, fragmentShader, options = {}) {
       blendDstAlpha: THREE.OneFactor,
     });
   }
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     uniforms: { ...shared, ...uniforms },
     vertexShader: common + vertexShader,
     fragmentShader: common + paintKit + fragmentShader,
     ...rest,
   });
+  m.defines = { ...rest.defines };
+  made.push(m);
+  return m;
 }
