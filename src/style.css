@@ -90,6 +90,11 @@ kbd { font: inherit; font-weight: 600; display: inline-block; min-width: 1.65rem
 #bolt i { position: absolute; left: 0; right: 0; bottom: -0.55rem; height: 0.2rem; background: var(--rainlight); transform-origin: left; }
 #bolt.ready i { visibility: hidden; }
 
+/* Appears where the left thumb lands. The ring is as wide as REACH in stick.js. */
+#stick { position: absolute; left: -64px; top: -64px; width: 128px; height: 128px; border: 2px solid rgb(238 244 241 / 0.6); border-radius: 50%; background: rgb(22 39 44 / 0.2); opacity: 0; transition: opacity 0.2s; }
+#stick.on { opacity: 1; }
+#stick i { position: absolute; inset: 38px; border-radius: 50%; background: rgb(238 244 241 / 0.8); }
+
 #chapter { position: fixed; inset: 13vh 0 auto; display: grid; justify-items: center; text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.9s; text-shadow: 0 2px 18px rgb(22 39 44 / 0.75), 0 1px 3px rgb(22 39 44 / 0.6); }
 #chapter.show { opacity: 1; }
 [data-screen='paused'] #chapter { visibility: hidden; }
@@ -189,6 +194,8 @@ h2 { font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.1 'Tiro Devanagari Hindi', serif; }
 [data-look='painted'] #bolt { left: 6.2rem; bottom: 2.6rem; opacity: 1; }
 [data-look='painted'] #bolt path { fill: rgb(243 223 176 / 0.8); }
 [data-look='painted'] #bolt.ready path { fill: #f2c230; }
+[data-look='painted'] #stick { border-color: #2b1a16; background: rgb(243 223 176 / 0.45); }
+[data-look='painted'] #stick i { background: var(--vermilion); border: 2px solid #2b1a16; }
 [data-look='painted'] #chapter { inset: 15vh auto auto 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 4rem); padding: 1rem 2.6rem 0.9rem; background: var(--orpiment); border: 2px solid #2b1a16; box-shadow: 0 0 0 5px var(--vermilion), 0 0 0 7px #2b1a16; text-shadow: none; }
 [data-look='painted'] #chapter strong { font-size: clamp(2.2rem, 4.4vw, 3.6rem); }
 [data-look='painted'] #title::before { display: none; }

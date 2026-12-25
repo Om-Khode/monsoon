@@ -4,6 +4,7 @@ import { Season, MONTHS, HOMES } from './season.js';
 import * as robots from './robot.js';
 import { shared, sun } from './shared.js';
 import { makeTextures } from './textures.js';
+import { REACH, stick } from './stick.js';
 import { makeGround, makeSea, makeRiver, makeSky, makeTanks } from './land.js';
 import { makePlants, makeGrass, makeVillages, makeRain, makeShower, makeDust, makeBirds } from './life.js';
 import { makeDustFront, makeSlides, makeFlames, makeBolt, makeHillRain } from './trouble.js';
@@ -90,7 +91,7 @@ function toggleLook() {
 
 // ---------- input ----------
 const keys = new Set();
-const touch = { move: null, rain: null, x: 0, y: 0 };
+const touch = { move: null, rain: null, turn: 0, thrust: 0 };
 let wantStrike = false;
 const MOVE = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'rain' };
 addEventListener('keydown', (e) => {
@@ -108,23 +109,44 @@ addEventListener('keyup', (e) => keys.delete(MOVE[e.code]));
 addEventListener('blur', () => keys.clear());
 const canvas = $('view');
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+function steer(x, y) {
+  let dx = x - touch.ox;
+  let dy = y - touch.oy;
+  // The ring follows a thumb that goes far, so turning back works at once.
+  const over = Math.hypot(dx, dy) / (REACH * 1.25);
+  if (over > 1) {
+    touch.ox += dx * (1 - 1 / over);
+    touch.oy += dy * (1 - 1 / over);
+    dx /= over;
+    dy /= over;
+  }
+  Object.assign(touch, stick(dx, dy, hud.w / hud.h));
+  const k = Math.min(1, REACH / (Math.hypot(dx, dy) || 1));
+  $('stick').style.transform = `translate(${touch.ox}px, ${touch.oy}px)`;
+  $('stick').firstChild.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+}
+function letGo() {
+  Object.assign(touch, { move: null, turn: 0, thrust: 0 });
+  $('stick').classList.remove('on');
+}
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse') {
     if (e.button === 2) wantStrike = true;
     else touch.rain = e.pointerId;
     return;
   }
-  if (e.clientX < innerWidth / 2 && touch.move === null) Object.assign(touch, { move: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
-  else touch.rain = e.pointerId;
+  if (e.clientX < hud.w / 2 && touch.move === null) {
+    Object.assign(touch, { move: e.pointerId, ox: e.clientX, oy: e.clientY });
+    steer(e.clientX, e.clientY);
+    $('stick').classList.add('on');
+  } else touch.rain = e.pointerId;
 });
 addEventListener('pointermove', (e) => {
-  if (e.pointerId !== touch.move) return;
-  touch.x = clamp((e.clientX - touch.ox) / 55, -1, 1);
-  touch.y = clamp((touch.oy - e.clientY) / 55, -1, 1);
+  if (e.pointerId === touch.move) steer(e.clientX, e.clientY);
 });
 for (const type of ['pointerup', 'pointercancel']) {
   addEventListener(type, (e) => {
-    if (e.pointerId === touch.move) Object.assign(touch, { move: null, x: 0, y: 0 });
+    if (e.pointerId === touch.move) letGo();
     if (e.pointerId === touch.rain) touch.rain = null;
   });
 }
@@ -136,8 +158,8 @@ function readInput() {
   const strike = wantStrike;
   wantStrike = false;
   return {
-    turn: clamp((keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touch.x, -1, 1),
-    thrust: clamp((keys.has('up') ? 1 : 0) - (keys.has('down') ? 0.6 : 0) + touch.y, -0.6, 1),
+    turn: clamp((keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touch.turn, -1, 1),
+    thrust: clamp((keys.has('up') ? 1 : 0) - (keys.has('down') ? 0.6 : 0) + touch.thrust, -0.6, 1),
     rain: keys.has('rain') || touch.rain !== null,
     strike,
   };
@@ -288,6 +310,7 @@ function finish() {
   sound.hush();
   keys.clear();
   touch.rain = null;
+  letGo();
   storm.raining = storm.drinking = 0;
   if (season.homes > 25) sim.flourish();
   pushState();

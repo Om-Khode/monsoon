@@ -572,12 +572,13 @@ export function makeSky() {
         }
         float az = atan(d.x, -d.z);
         float back = smoothstep(2.1, 1.2, abs(az));
+        float above = step(0.0, d.y) * step(0.001, back); // no hills below the horizon, nor over the sea
         float h1 = (0.055 + 0.13 * texture2D(uNoise, vec2(az * 0.16, 0.13)).r) * back - d.y;
         float h2 = (0.015 + 0.13 * texture2D(uNoise, vec2(az * 0.21 + 0.4, 0.71)).r) * back - d.y;
         vec3 ridge = mix(pig(0.86, 0.62, 0.50), pig(0.56, 0.66, 0.66), smoothstep(0.12, 0.62, uGreen));
-        c = mix(c, mix(ridge, paintSky(0.04), 0.35), cut(h1));
-        c = mix(c, mix(pig(0.72, 0.48, 0.46), pig(0.44, 0.57, 0.56), smoothstep(0.12, 0.62, uGreen)), cut(h2));
-        c = mix(c, pig(0.30, 0.20, 0.22), max(stroke(h1, 1.2) * (1.0 - cut(h2)), stroke(h2, 1.2)) * 0.6 * step(0.001, back));
+        c = mix(c, mix(ridge, paintSky(0.04), 0.35), cut(h1) * above);
+        c = mix(c, mix(pig(0.72, 0.48, 0.46), pig(0.44, 0.57, 0.56), smoothstep(0.12, 0.62, uGreen)), cut(h2) * above);
+        c = mix(c, pig(0.30, 0.20, 0.22), max(stroke(h1, 1.2) * (1.0 - cut(h2)), stroke(h2, 1.2)) * 0.6 * above);
         gl_FragColor = vec4(c, 0.10);
         return;
       }
@@ -595,11 +596,12 @@ export function makeSky() {
       // Two faint ranges of hills behind the valley.
       float a = atan(d.x, -d.z);
       float north = smoothstep(2.1, 1.2, abs(a));
+      float above = step(0.0, d.y) * smoothstep(0.0, 0.1, north); // no hills below the horizon, nor over the sea
       float r1 = (0.055 + 0.13 * texture2D(uNoise, vec2(a * 0.16, 0.13)).r) * north;
       float r2 = (0.015 + 0.13 * texture2D(uNoise, vec2(a * 0.21 + 0.4, 0.71)).r) * north;
       vec3 far = mix(vec3(0.42, 0.30, 0.25), vec3(0.20, 0.33, 0.37), uGreen);
-      col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.28), smoothstep(r1 + 0.003, r1 - 0.003, d.y));
-      col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.5), smoothstep(r2 + 0.003, r2 - 0.003, d.y));
+      col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.28), above * smoothstep(r1 + 0.003, r1 - 0.003, d.y));
+      col = mix(col, mix(skyBase(vec3(d.x, 0.0, d.z)), far, 0.5), above * smoothstep(r2 + 0.003, r2 - 0.003, d.y));
       gl_FragColor = vec4(col, 1.0);
     }`,
     { side: THREE.BackSide, depthWrite: false },

@@ -117,7 +117,7 @@ export class Hud {
     if (behind) sy = h * 2;
     const mx = Math.min(110, w * 0.2);
     const top = w < 640 ? 200 : h < 480 ? 124 : 100; // below the news
-    const bottom = h - (w < 640 ? 262 : 104);
+    const bottom = h - (w < 640 ? 288 : 104); // on a phone, above a hint of two lines
     const away = sx < mx || sx > w - mx || sy < top || sy > bottom;
     let angle = 0;
     if (away) {
@@ -156,14 +156,17 @@ export class Hud {
       s.measured = s.words;
       s.half = (s.el.offsetWidth || 116) / 2;
     }
-    for (let round = 0; round < 6; round++) {
+    // A sign at the edge gives way only halfway each time, so this takes a few rounds.
+    for (let round = 0, moved = true; moved && round < 16; round++) {
+      moved = false;
       for (let i = 1; i < shown.length; i++) {
         for (let k = i - 1; k >= 0; k--) {
           const a = shown[k];
           const b = shown[i];
           const across = a.half + b.half + 8 - Math.abs(b.x - a.x);
           const down = 50 - Math.abs(b.y - a.y);
-          if (across <= 0 || down <= 0) continue;
+          if (across <= 0.5 || down <= 0.5) continue;
+          moved = true;
           if (narrow) {
             a.y -= down / 2;
             b.y += down / 2;
@@ -173,8 +176,11 @@ export class Hud {
           }
         }
       }
-      // Keep clear of the rain gauge in the lower left corner.
-      for (const s of shown) s.x = clamp(s.x, !narrow && s.y > h * 0.55 ? 172 + s.half : s.half + 6, w - s.half - 6);
+      // Keep clear of the rain gauge in the lower left corner, and of the hint, which is above it on a phone.
+      for (const s of shown) {
+        s.x = clamp(s.x, !narrow && s.y > h * 0.55 ? 172 + s.half : s.half + 6, w - s.half - 6);
+        if (narrow) s.y = Math.min(s.y, h - 284);
+      }
     }
     for (const s of shown) s.el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
   }
