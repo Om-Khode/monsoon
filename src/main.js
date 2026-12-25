@@ -374,8 +374,8 @@ function loop(now) {
   const ahead = 38;
   grass.material.uniforms.uCentre.value.set(storm.x + Math.sin(camYaw) * ahead, storm.z - Math.cos(camYaw) * ahead);
   dust.material.uniforms.uCentre.value.copy(grass.material.uniforms.uCentre.value);
+  if (ms < 200) view.adapt(ms); // before drawing: a change of size wipes the canvas
   view.render();
-  if (ms < 200) view.adapt(ms);
   if (mode === 'play') {
     hud.update(season, camera, dt, frame);
     sound.update({ rain: storm.raining, speed: Math.hypot(storm.vx, storm.vz) / 50, green: tone, drinking: storm.drinking, gust: season.windOnStorm, hills: last3 ? 0.4 + season.surge : 0 });

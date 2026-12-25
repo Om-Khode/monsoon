@@ -85,6 +85,7 @@ kbd { font: inherit; font-weight: 600; display: inline-block; min-width: 1.65rem
 
 #chapter { position: fixed; inset: 13vh 0 auto; display: grid; justify-items: center; text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.9s; text-shadow: 0 2px 18px rgb(22 39 44 / 0.75), 0 1px 3px rgb(22 39 44 / 0.6); }
 #chapter.show { opacity: 1; }
+[data-screen='paused'] #chapter { visibility: hidden; }
 #chapter strong { font: 400 clamp(3rem, 8vw, 6rem)/1 'Tiro Devanagari Hindi', serif; }
 #chapter span { margin-top: 0.6rem; font-size: 1.35rem; }
 #hint { position: absolute; left: 50%; bottom: 2.2rem; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 16rem); padding: 0.45rem 1.1rem 0.4rem; background: rgb(22 39 44 / 0.74); border-radius: 0.3rem 1.2rem 1.2rem 1.2rem; text-align: center; opacity: 0; transition: opacity 0.4s; }

@@ -223,7 +223,10 @@ export class View {
     this.slow = 0;
     this.fast = 0;
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('resize', () => {
+      this.resize();
+      this.render(); // the loop does not draw while the game is paused
+    });
   }
 
   // Paint colours are chosen exactly, so they skip the film response and the glow.
